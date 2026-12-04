@@ -2650,7 +2650,7 @@ setInterval(function() {
     });
   } else if (V === 'gaichu') {
     loadGaichuData(true, true);
-  } else if (V === 'sched') {
+  } else if (V === 'sched' && schedSub === 'table') {
     loadSchedData(true, true);
   }
 }, 5 * 60 * 1000);
@@ -2807,10 +2807,32 @@ function buildHaichiHtml(r) {
    スケジュールタブ（P3c: リンク→アプリ内表示に変更）
 ========================================================= */
 var schedSheet = '';  // 現在表示中の月シート名（'YYYY.MM'）
+var schedSub = 'table';  // バッチ25: 'table'（スケジュール）| 'hist'（変更履歴＝管理者＋指定社員のみ）
+var schedHistSheet = ''; // 表示中の履歴シート名（'YYYY.MM.DD'）
+
+function schedSetSub(s) { schedSub = s; renderSched(); }
 
 function renderSched() {
   var el = document.getElementById('view');
-  el.innerHTML =
+  var sub = '';
+  if (B.schedHistoryAccess) {
+    sub = '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">' +
+      '<span class="chipbtn' + (schedSub === 'table' ? ' on' : '') + '" onclick="schedSetSub(\'table\')">📅 スケジュール</span>' +
+      '<span class="chipbtn' + (schedSub === 'hist' ? ' on' : '') + '" onclick="schedSetSub(\'hist\')">🕘 変更履歴</span>' +
+    '</div>';
+  } else {
+    schedSub = 'table';
+  }
+  if (schedSub === 'hist') {
+    el.innerHTML = sub +
+      '<div class="haisha-ctrl"><div class="month-nav"><select id="schedHistSel" onchange="schedHistPick(this.value)" style="font-size:13px;padding:4px"></select></div>' +
+      '<div class="haisha-btns"><a onclick="loadSchedHist()">↻ 更新</a></div></div>' +
+      '<div style="font-size:12px;color:#666;margin:4px 0 6px">毎朝の更新で変わった箇所（変更があった日のみ・90日保存）。<span style="background:#fff280;padding:0 4px">黄色</span>=変更のあったマス</div>' +
+      '<div class="haisha-scroll" id="schedBody"><div class="skel-wrap"><div class="skel skel-card"></div></div></div>';
+    loadSchedHist();
+    return;
+  }
+  el.innerHTML = sub +
     '<div class="haisha-ctrl">' +
       '<div class="month-nav" id="schedMonthBtns"></div>' +
       '<div class="haisha-btns">' +
@@ -2852,6 +2874,80 @@ function loadSchedData(clearCache, silent) {
     body.innerHTML = buildSchedTable(r.cells);
     if (silent) { body.scrollLeft = sl; body.scrollTop = st; }
   });
+}
+
+function schedHistPick(name) { schedHistSheet = name; loadSchedHist(); }
+
+function loadSchedHist() {
+  var body = document.getElementById('schedBody');
+  if (body) body.innerHTML = '<div class="skel-wrap"><div class="skel skel-card"></div></div>';
+  run('api_getSchedHistory', [TOKEN, schedHistSheet], function(r) {
+    if (V !== 'sched' || schedSub !== 'hist') return;
+    var body = document.getElementById('schedBody');
+    if (!body) return;
+    if (!r || !r.ok) {
+      body.innerHTML = '<div class="empty">' + esc(r ? r.error || 'エラーが発生しました' : 'エラー') + '</div>';
+      return;
+    }
+    if (!r.allSheets || !r.allSheets.length) {
+      body.innerHTML = '<div class="empty">まだ変更履歴はありません</div>';
+      return;
+    }
+    schedHistSheet = r.sheetName;
+    var sel = document.getElementById('schedHistSel');
+    if (sel) {
+      sel.innerHTML = r.allSheets.map(function(n) {
+        var label = n.replace(/^(\d{4})\.(\d{2})\.(\d{2})/, '$1/$2/$3') + ' 更新分';
+        return '<option value="' + esc(n) + '"' + (n === r.sheetName ? ' selected' : '') + '>' + esc(label) + '</option>';
+      }).join('');
+    }
+    body.innerHTML = buildSchedHistTable(r.cells);
+  });
+}
+
+/* 変更履歴テーブル: 履歴シートを空行で区切って描画する。
+   先頭（タイトル＋変更一覧）は折り返し表示の5列表、「■ 月」以降はスケジュールと同じ表
+   （「日付」で始まる見出し行は取引先名を後続の空セルとcolspanで統合）。黄色=変更マス */
+function buildSchedHistTable(cells) {
+  if (!cells || !cells.length) return '<div class="empty">データがありません</div>';
+  var isBlank = function(row) { return row.every(function(c) { return !c.v; }); };
+  var secs = [[]];
+  cells.forEach(function(row) {
+    if (isBlank(row)) { if (secs[secs.length - 1].length) secs.push([]); }
+    else secs[secs.length - 1].push(row);
+  });
+  var wrap = 'white-space:normal;max-width:none;';
+  var html = '';
+  secs.forEach(function(rows, si) {
+    if (!rows.length) return;
+    html += '<div style="font-weight:bold;font-size:13px;margin:' + (si ? '14px' : '0') + ' 0 4px">' + esc(rows[0][0].v) + '</div>';
+    html += '<table class="haisha-tbl" style="min-width:0">';
+    rows.slice(1).forEach(function(row) {
+      var isHead = row[0] && row[0].v === '日付';
+      var tag = isHead ? 'th' : 'td';
+      html += '<tr>';
+      if (si === 0) {  // 変更一覧: 日付|曜日|取引先|変更前|変更後
+        row.slice(0, 5).forEach(function(cell, ci) {
+          var st = wrap + (ci >= 3 && !isHead ? 'text-align:left;min-width:120px;' : '');
+          html += '<' + tag + ' style="' + st + '">' + esc(cell.v) + '</' + tag + '>';
+        });
+      } else {
+        var ci = 0;
+        while (ci < row.length) {
+          var cell = row[ci], span = 1;
+          if (isHead && cell.v && ci >= 2) {
+            while (ci + span < row.length && !row[ci + span].v) span++;
+          }
+          var bg = cell.bg ? ' style="background:' + esc(cell.bg) + '"' : '';
+          html += '<' + tag + bg + (span > 1 ? ' colspan="' + span + '"' : '') + '>' + esc(cell.v) + '</' + tag + '>';
+          ci += span;
+        }
+      }
+      html += '</tr>';
+    });
+    html += '</table>';
+  });
+  return html;
 }
 
 /* スケジュール専用テーブル: 行2（取引先見出し）は後続の空セルをcolspanで統合して表示
