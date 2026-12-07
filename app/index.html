@@ -2807,8 +2807,9 @@ function buildHaichiHtml(r) {
    スケジュールタブ（P3c: リンク→アプリ内表示に変更）
 ========================================================= */
 var schedSheet = '';  // 現在表示中の月シート名（'YYYY.MM'）
-var schedSub = 'table';  // バッチ25: 'table'（スケジュール）| 'hist'（変更履歴＝管理者＋指定社員のみ）
-var schedHistSheet = ''; // 表示中の履歴シート名（'YYYY.MM.DD'）
+var schedSub = 'table';  // バッチ25: 'table'（スケジュール）| 'check'（変更を確認）| 'hist'（確認履歴）※後2つは管理者＋指定社員のみ
+var schedHistSheet = ''; // 表示中の履歴シート名（'確認_YYYY.MM.DD_HHmm'）
+var schedCheckHash = ''; // バッチ25.1: 確認画面で見た時点の本体の指紋（確認済みボタンで送り返す）
 
 function schedSetSub(s) { schedSub = s; renderSched(); }
 
@@ -2818,16 +2819,24 @@ function renderSched() {
   if (B.schedHistoryAccess) {
     sub = '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">' +
       '<span class="chipbtn' + (schedSub === 'table' ? ' on' : '') + '" onclick="schedSetSub(\'table\')">📅 スケジュール</span>' +
-      '<span class="chipbtn' + (schedSub === 'hist' ? ' on' : '') + '" onclick="schedSetSub(\'hist\')">🕘 変更履歴</span>' +
+      '<span class="chipbtn' + (schedSub === 'check' ? ' on' : '') + '" onclick="schedSetSub(\'check\')">🔄 変更を確認</span>' +
+      '<span class="chipbtn' + (schedSub === 'hist' ? ' on' : '') + '" onclick="schedSetSub(\'hist\')">🕘 確認履歴</span>' +
     '</div>';
   } else {
     schedSub = 'table';
+  }
+  if (schedSub === 'check') {
+    el.innerHTML = sub +
+      '<div id="schedCheckHead" style="font-size:13px;margin:4px 0 8px"></div>' +
+      '<div class="haisha-scroll" id="schedBody"><div class="skel-wrap"><div class="skel skel-card"></div></div></div>';
+    loadSchedCheck();
+    return;
   }
   if (schedSub === 'hist') {
     el.innerHTML = sub +
       '<div class="haisha-ctrl"><div class="month-nav"><select id="schedHistSel" onchange="schedHistPick(this.value)" style="font-size:13px;padding:4px"></select></div>' +
       '<div class="haisha-btns"><a onclick="loadSchedHist()">↻ 更新</a></div></div>' +
-      '<div style="font-size:12px;color:#666;margin:4px 0 6px">毎朝の更新で変わった箇所（変更があった日のみ・90日保存）。<span style="background:#fff280;padding:0 4px">黄色</span>=変更のあったマス</div>' +
+      '<div style="font-size:12px;color:#666;margin:4px 0 6px">「確認済みにする」を押した回ごとの変更（変更があった回のみ・90日保存）。<span style="background:#fff280;padding:0 4px">黄色</span>=変更のあったマス</div>' +
       '<div class="haisha-scroll" id="schedBody"><div class="skel-wrap"><div class="skel skel-card"></div></div></div>';
     loadSchedHist();
     return;
@@ -2876,6 +2885,57 @@ function loadSchedData(clearCache, silent) {
   });
 }
 
+/* 変更を確認（バッチ25.1）: 前回「確認済み」にした時点 ⇔ 今の本体スケジュール。
+   見るだけでは基準は進まない。「確認済みにする」で今の時点が次回の比較基準になる */
+function loadSchedCheck() {
+  var head = document.getElementById('schedCheckHead');
+  var body = document.getElementById('schedBody');
+  if (head) head.innerHTML = '本体スケジュールを読み込んでいます…';
+  if (body) body.innerHTML = '<div class="skel-wrap"><div class="skel skel-card"></div></div>';
+  schedCheckHash = '';
+  run('api_schedCheck', [TOKEN], function(r) {
+    if (V !== 'sched' || schedSub !== 'check') return;
+    var head = document.getElementById('schedCheckHead');
+    var body = document.getElementById('schedBody');
+    if (!head || !body) return;
+    if (!r || !r.ok) {
+      head.innerHTML = '';
+      body.innerHTML = '<div class="empty">' + esc(r ? r.error || 'エラーが発生しました' : 'エラー') + '</div>';
+      return;
+    }
+    schedCheckHash = r.hash;
+    var btns = '<span style="display:inline-flex;gap:8px;margin-left:8px">' +
+      '<a class="chipbtn" onclick="loadSchedCheck()">↻ もう一度確認</a>' +
+      '<a class="chipbtn on" id="schedConfirmBtn" onclick="schedConfirm()">✅ 確認済みにする</a></span>';
+    if (r.first) {
+      head.innerHTML = '<div style="margin-bottom:6px">まだ確認した記録がありません。「確認済みにする」を押すと今の時点（' + esc(r.nowAt) + '）を記録し、次回からこの時点との変更を表示します。</div>' + btns;
+      body.innerHTML = '';
+      return;
+    }
+    var note = (r.newMonths && r.newMonths.length)
+      ? '<div style="color:#666;font-size:12px;margin-top:4px">※ ' + esc(r.newMonths.join('・')) + ' は前回確認の後に対象に入った月のため比較していません</div>' : '';
+    head.innerHTML = '<div style="margin-bottom:6px">前回確認 <b>' + esc(r.baseAt) + '</b> → 今 <b>' + esc(r.nowAt) + '</b>：' +
+      (r.changes ? '<b style="color:#d32f2f">' + r.changes + '件の変更</b>' : '変更はありません') + '</div>' + btns + note;
+    body.innerHTML = r.changes ? buildSchedHistTable(r.cells) : '';
+  });
+}
+
+function schedConfirm() {
+  if (!schedCheckHash) return;
+  var b = document.getElementById('schedConfirmBtn');
+  if (b) { b.style.pointerEvents = 'none'; b.textContent = '記録中…'; }
+  run('api_schedConfirm', [TOKEN, schedCheckHash], function(r) {
+    if (V !== 'sched' || schedSub !== 'check') return;
+    if (!r || !r.ok) {
+      showToast((r && r.error) || 'エラーが発生しました');
+      loadSchedCheck();  // 確認中に本体が変わった場合は最新の差分を出し直す
+      return;
+    }
+    showToast(r.changes ? '確認済みにしました（' + r.changes + '件を確認履歴に記録）' : '確認済みにしました');
+    loadSchedCheck();
+  });
+}
+
 function schedHistPick(name) { schedHistSheet = name; loadSchedHist(); }
 
 function loadSchedHist() {
@@ -2890,14 +2950,14 @@ function loadSchedHist() {
       return;
     }
     if (!r.allSheets || !r.allSheets.length) {
-      body.innerHTML = '<div class="empty">まだ変更履歴はありません</div>';
+      body.innerHTML = '<div class="empty">まだ確認履歴はありません（「変更を確認」→「確認済みにする」で記録されます）</div>';
       return;
     }
     schedHistSheet = r.sheetName;
     var sel = document.getElementById('schedHistSel');
     if (sel) {
       sel.innerHTML = r.allSheets.map(function(n) {
-        var label = n.replace(/^(\d{4})\.(\d{2})\.(\d{2})/, '$1/$2/$3') + ' 更新分';
+        var label = n.replace(/^確認_(\d{4})\.(\d{2})\.(\d{2})_(\d{2})(\d{2})/, '$1/$2/$3 $4:$5') + ' 確認分';
         return '<option value="' + esc(n) + '"' + (n === r.sheetName ? ' selected' : '') + '>' + esc(label) + '</option>';
       }).join('');
     }
@@ -2928,7 +2988,7 @@ function buildSchedHistTable(cells) {
       html += '<tr>';
       if (si === 0) {  // 変更一覧: 日付|曜日|取引先|変更前|変更後
         row.slice(0, 5).forEach(function(cell, ci) {
-          var st = wrap + (ci >= 3 && !isHead ? 'text-align:left;min-width:120px;' : '');
+          var st = wrap + (ci === 2 ? 'min-width:72px;' : '') + (ci >= 3 && !isHead ? 'text-align:left;min-width:120px;' : '');
           html += '<' + tag + ' style="' + st + '">' + esc(cell.v) + '</' + tag + '>';
         });
       } else {
