@@ -54,6 +54,11 @@ body { background:#f4f5f7; min-height:100vh; }
 .zh-detail { display:none; align-items:center; gap:8px; flex-wrap:wrap; }
 .zh-detail input.zh-q { width:110px; margin-bottom:0; }
 .zh-ulabel { font-size:14px; color:#334; }
+.zh-res { background:#fff; border:1px solid #d5dce2; border-radius:8px; margin:-2px 0 6px; max-height:260px; overflow-y:auto; }
+.zh-res div { padding:9px 10px; font-size:13px; border-bottom:1px solid #eef1f4; cursor:pointer; }
+.zh-res div:last-child { border-bottom:none; }
+.zh-res small { color:#8895a2; margin-left:4px; }
+.zh-or { font-size:11px; color:#8895a2; margin:0 0 4px; }
 .zh-addbtn { display:block; width:100%; max-width:520px; box-sizing:border-box; padding:10px; border:1px dashed #1976d2; border-radius:10px; background:#fff; color:#1976d2; font-size:13px; font-weight:bold; cursor:pointer; }
 details.zh-more { margin:12px 0 0 28px; font-size:12.5px; }
 details.zh-more summary { color:#5a6b7b; cursor:pointer; padding:6px 0; }
@@ -3110,9 +3115,12 @@ var zhDay = '';       // バッチ19: 使用日 'yyyy-MM-dd'（空=今日。今�
 var zhPhotos = [];    // 添付予定の写真File配列（バッチ5・送信/再描画でクリア）
 var zhGenbaList = null; // バッチ10: スケジュール取引先タイトル一覧（null=未取得・'legacy'=旧案件リストで代替）
 var zhManualOn = false; // バッチ10.1: 「その他（手入力）」選択中か（見積段階の材料など）
-var zhKind = '実績';    // バッチ18: '実績'（使った材料）| '見積'（見積用・これから必要な材料）
+var zhKind = '';        // バッチ18: '実績'（使った材料）| '見積'（見積用・これから必要な材料）。バッチ26.3: ''＝まだ選んでいない（下は出さない）
 var zhKenmei = '';      // バッチ20: 見積用の件名（送信後も保持）
-var zhMaster = null;    // バッチ26: 材料名鑑 [code, cat, child, name, model, maker, unit, url] の配列（null=未取得・'loading'・'none'=取得不可→手入力のみ）
+var zhCaseSaved = '';   // バッチ26.3: この端末で前回選んだ現場（使った材料のとき最初から選んでおく）
+try { zhCaseSaved = localStorage.getItem('zhCase') || ''; } catch (e) { /* 保存不可の端末は毎回選ぶ */ }
+var ZH_TOP = 15;        // バッチ26.3: 材料プルダウンの先頭に出す「よく使う」の数
+var zhMaster = null;    // バッチ26: 材料名鑑 [code, cat, child, name, model, maker, unit, url, score(よく使う度)] の配列（null=未取得・'loading'・'none'=取得不可→手入力のみ）
 var ZH_KIND_MIN = 10;   // バッチ26.1: ケーブルの線種で絞り込む（10品以上の線種だけ個別に出し、少ない線種は「その他の線種」にまとめる）
 var ZH_CATS = ['ケーブル', 'ラック', 'ダクター材料', '吊り金具', '端子', '電線管・プラントチューブ', '消耗材', '工具消耗材', '電気機器', 'その他'];
 
@@ -3165,56 +3173,69 @@ function renderZairyoHokoku() {
     }).join('');
   }
 
-  // バッチ26.2（2026-12-10 CEO指示）: 触る所だけ見せる。①何の報告 ②現場 ③日付 ④材料 ⑤送信 の順に番号を振り、
-  // 写真・メモ／報告済み一覧／この現場の資料は折りたたみ。旧・材料チェックリスト（テンプレート）のリンクは出さない
+  // バッチ26.2（2026-12-10 CEO指示）: 触る所だけ見せる。番号付きの手順、写真・メモ／報告済み一覧／この現場の資料は折りたたみ。
+  // 旧・材料チェックリスト（テンプレート）のリンクは出さない。
+  // バッチ26.3: 「何の報告？」をプルダウンにし、選ぶまで下は出さない。
+  //   使った材料＝現場 → 使った日 → 材料 → 送信（前回の現場を記憶）／見積用＝件名 → 材料 → 送信（現場・日付なし＝今日）
   var isMit = zhKind === '見積';
+  if (Array.isArray(zhGenbaList) && !zhCase && !zhManualOn && zhCaseSaved && zhGenbaList.indexOf(zhCaseSaved) >= 0) zhCase = zhCaseSaved;
   var manualShown = zhManualOn || (Array.isArray(zhGenbaList) && zhCase && zhGenbaList.indexOf(zhCase) < 0);
-  var step = function(n, t) { return '<div class="zh-step"><span class="zh-num">' + n + '</span>' + t + '</div>'; };
-  var el = document.getElementById('view');
-  el.innerHTML =
+  var no = 0;
+  var step = function(t) { return '<div class="zh-step"><span class="zh-num">' + (++no) + '</span>' + t + '</div>'; };
+  var html =
     '<div class="tbl-wrap zh-wrap">' +
-    step('1', '何の報告？') +
-    '<div class="zh-box" style="display:flex;gap:8px;flex-wrap:wrap">' +
-      '<span class="chipbtn' + (!isMit ? ' on' : '') + '" onclick="zhSetKind(\'実績\')">🔧 使った材料</span>' +
-      '<span class="chipbtn' + (isMit ? ' on' : '') + '" onclick="zhSetKind(\'見積\')">📝 見積用（これから必要）</span>' +
-    '</div>' +
-    (isMit
-      ? '<div class="zh-box" style="margin-top:8px"><input id="zhKenmei" class="fsort" placeholder="件名（例: ○○工場 配線工事）" maxlength="60"' +
-        ' value="' + esc(zhKenmei) + '" oninput="zhKenmei = this.value" style="width:100%"></div>'
-      : '') +
-    step('2', '現場') +
-    '<div class="zh-box">' +
-      '<select class="fsort" style="width:100%" onchange="zhSelGenba(this.value)">' + caseOpts + '</select>' +
-      '<div id="zhManualWrap" style="margin-top:6px;display:' + (manualShown ? '' : 'none') + '">' +
-        '<input id="zhManualInput" class="fsort" placeholder="現場名を入力（例: ○○工場）" style="width:100%"' +
-        ' value="' + esc(manualShown ? zhCase : '') + '" onchange="zhManualCommit(this.value)">' +
+    step('何の報告？') +
+    '<div class="zh-box"><select class="fsort" style="width:100%" onchange="zhSetKind(this.value)">' +
+      '<option value="">選んでください</option>' +
+      '<option value="実績"' + (zhKind === '実績' ? ' selected' : '') + '>🔧 使った材料</option>' +
+      '<option value="見積"' + (isMit ? ' selected' : '') + '>📝 見積用（これから必要な材料）</option>' +
+    '</select></div>';
+  if (zhKind) {
+    html += isMit
+      ? step('件名') +
+        '<div class="zh-box"><input id="zhKenmei" class="fsort" placeholder="件名（例: 一総合設備 タカラスタンダード）" maxlength="60"' +
+        ' value="' + esc(zhKenmei) + '" oninput="zhKenmei = this.value" onchange="zhLoad()" style="width:100%"></div>'
+      : step('現場') +
+        '<div class="zh-box">' +
+          '<select class="fsort" style="width:100%" onchange="zhSelGenba(this.value)">' + caseOpts + '</select>' +
+          '<div id="zhManualWrap" style="margin-top:6px;display:' + (manualShown ? '' : 'none') + '">' +
+            '<input id="zhManualInput" class="fsort" placeholder="現場名を入力（例: ○○工場）" style="width:100%"' +
+            ' value="' + esc(manualShown ? zhCase : '') + '" onchange="zhManualCommit(this.value)">' +
+          '</div>' +
+        '</div>' +
+        step('使った日') +
+        '<div class="zh-box"><input type="date" id="zhDayInput" class="fsort" value="' + esc(zhDay) + '" onclick="zhOpenPicker(this)" onchange="zhSetDay(this.value)" style="min-width:170px"></div>';
+    html +=
+      step('材料') +
+      '<div class="zh-box">' +
+        (zhMaster === 'loading' ? '<div style="font-size:11px;color:#8895a2;margin-bottom:6px">材料一覧を読み込み中...</div>' : '') +
+        '<div id="zhRows"></div>' +
+        '<button type="button" class="zh-addbtn" onclick="zhAddRow()">＋ 材料を追加</button>' +
       '</div>' +
-    '</div>' +
-    step('3', isMit ? '使う予定の日' : '使った日') +
-    '<div class="zh-box"><input type="date" id="zhDayInput" class="fsort" value="' + esc(zhDay) + '" onclick="zhOpenPicker(this)" onchange="zhSetDay(this.value)" style="min-width:170px"></div>' +
-    step('4', '材料') +
-    '<div class="zh-box">' +
-      (zhMaster === 'loading' ? '<div style="font-size:11px;color:#8895a2;margin-bottom:6px">材料一覧を読み込み中...</div>' : '') +
-      '<div id="zhRows"></div>' +
-      '<button type="button" class="zh-addbtn" onclick="zhAddRow()">＋ 材料を追加</button>' +
-    '</div>' +
-    '<details class="zh-more"><summary>📷 写真・メモを付ける（なくてもOK）</summary>' +
-      '<a class="addr-link" style="font-size:12.5px" onclick="document.getElementById(\'zhPhotoInput\').click()">📷 写真を追加（' + UP_MAX_FILES + '枚まで）</a>' +
-      '<input type="file" id="zhPhotoInput" accept="image/*" multiple style="display:none" onchange="zhPhotosChanged(this)">' +
-      '<div id="zhPhotoList" style="margin-top:4px"></div>' +
-      '<div style="margin-top:8px"><input id="zhMemo" class="fsort" placeholder="メモ" style="width:100%"></div>' +
-    '</details>' +
-    step('5', '送信') +
-    '<div class="zh-box btns"><button class="btn save" id="zhSendBtn" onclick="zhSubmit()" style="font-size:14px;padding:12px">送信</button></div>' +
-    '<details class="zh-more" id="zhListBox"><summary>この現場・日付の報告済み <span id="zhListCount"></span></summary>' +
-      '<div style="font-size:11px;color:#8895a2;margin-bottom:4px">ここにある材料は報告済みです（もう一度入れない）</div>' +
-      '<div id="zhList"><div class="empty">現場を選択してください</div></div></details>' +
-    '<details class="zh-more" id="zhFilesSec" style="display:none"><summary>📄 この現場の資料</summary><div id="zhFiles"></div></details>' +
-    '</div>';
+      '<details class="zh-more"><summary>📷 写真・メモを付ける（なくてもOK）</summary>' +
+        '<a class="addr-link" style="font-size:12.5px" onclick="document.getElementById(\'zhPhotoInput\').click()">📷 写真を追加（' + UP_MAX_FILES + '枚まで）</a>' +
+        '<input type="file" id="zhPhotoInput" accept="image/*" multiple style="display:none" onchange="zhPhotosChanged(this)">' +
+        '<div id="zhPhotoList" style="margin-top:4px"></div>' +
+        '<div style="margin-top:8px"><input id="zhMemo" class="fsort" placeholder="メモ" style="width:100%"></div>' +
+      '</details>' +
+      step('送信') +
+      '<div class="zh-box btns"><button class="btn save" id="zhSendBtn" onclick="zhSubmit()" style="font-size:14px;padding:12px">送信</button></div>' +
+      '<details class="zh-more" id="zhListBox"><summary>' + (isMit ? 'この件名で今日' : 'この現場・日付で') + '報告済み <span id="zhListCount"></span></summary>' +
+        '<div style="font-size:11px;color:#8895a2;margin-bottom:4px">ここにある材料は報告済みです（もう一度入れない）</div>' +
+        '<div id="zhList"><div class="empty">' + (isMit ? '件名を入力してください' : '現場を選択してください') + '</div></div></details>' +
+      (isMit ? '' : '<details class="zh-more" id="zhFilesSec" style="display:none"><summary>📄 この現場の資料</summary><div id="zhFiles"></div></details>');
+  }
+  html += '</div>';
+  document.getElementById('view').innerHTML = html;
 
   var rowsEl = document.getElementById('zhRows');
   if (rowsEl) { rowsEl.innerHTML = ''; zhAddRow(); }
-  if (zhCase) zhLoad();
+  if (zhKind && zhTarget().name) zhLoad();
+}
+
+/* バッチ26.3: 報告先（見積用＝件名・日付は今日／使った材料＝現場・使った日） */
+function zhTarget() {
+  return zhKind === '見積' ? { name: String(zhKenmei || '').trim(), day: zhToday() } : { name: zhCase, day: zhDay };
 }
 
 /* ---- 材料報告: 写真添付（バッチ5） ---- */
@@ -3269,6 +3290,7 @@ function zhSelGenba(v) {
     return;
   }
   zhManualOn = false; zhCase = v;
+  if (v) { zhCaseSaved = v; try { localStorage.setItem('zhCase', v); } catch (e) { /* 保存不可は無視 */ } }
   var w2 = document.getElementById('zhManualWrap');
   if (w2) w2.style.display = 'none';
   zhLoad();
@@ -3283,7 +3305,7 @@ function zhManualCommit(v) {
 
 function zhSetDay(v) { zhDay = v || zhToday(); zhLoad(); }
 function zhOpenPicker(el) { try { if (el.showPicker) el.showPicker(); } catch (e) { /* 非対応ブラウザは標準動作 */ } }
-function zhSetKind(k) { zhKind = (k === '見積') ? '見積' : '実績'; render(); }
+function zhSetKind(k) { zhKind = (k === '見積' || k === '実績') ? k : ''; render(); }
 
 function zhAddRow() {
   var rowsEl = document.getElementById('zhRows');
@@ -3304,6 +3326,10 @@ function zhAddRow() {
   // バッチ26.2: 材料を選ぶまでは数量・単位を出さない（触る所だけ見せる）。単位は名鑑にあれば表示だけ
   div.innerHTML =
     (rowsEl.children.length ? '<span class="zh-del" onclick="zhDelRow(this)" title="この材料を消す">✕</span>' : '') +
+    // バッチ26.3: 型番・品名を打つと候補が出る（よく使う順）
+    '<input class="fsort zh-s" placeholder="🔍 型番・品名で探す（例: SR50、CV 2sq）" oninput="zhSearch(this)" autocomplete="off">' +
+    '<div class="zh-res" style="display:none"></div>' +
+    '<div class="zh-or">または カテゴリから選ぶ</div>' +
     '<select class="fsort zh-cat" onchange="zhCatChanged(this)">' +
       '<option value="">カテゴリを選ぶ</option>' + ZH_CATS.map(function(c) { return '<option>' + esc(c) + '</option>'; }).join('') +
     '</select>' +
@@ -3317,6 +3343,52 @@ function zhAddRow() {
       '<a class="zh-link" target="_blank" style="display:none;font-size:12.5px">🔗商品ページ</a>' +
     '</div>';
   rowsEl.appendChild(div);
+}
+
+/* バッチ26.3: 文字で探す。空白で区切った語がすべて含まれる材料を、よく使う順に20件まで */
+function zhNorm(t) {
+  t = String(t || '');
+  try { t = t.normalize('NFKC'); } catch (e) { /* 古い端末はそのまま */ }
+  return t.toLowerCase().replace(/\s+/g, '');
+}
+function zhSearch(inp) {
+  var row = inp.closest('.zh-row');
+  var box = row.querySelector('.zh-res');
+  var words = String(inp.value || '').split(/[\s　]+/).map(zhNorm).filter(Boolean);
+  if (!words.length || !Array.isArray(zhMaster)) { box.style.display = 'none'; box.innerHTML = ''; return; }
+  var hits = [];
+  for (var i = 0; i < zhMaster.length; i++) {
+    var m = zhMaster[i];
+    var hay = zhNorm(m[3] + m[4] + m[5] + m[2]);
+    if (words.every(function(w) { return hay.indexOf(w) >= 0; })) hits.push(m);
+  }
+  hits.sort(function(x, y) { return (Number(y[8]) || 0) - (Number(x[8]) || 0); });
+  box.innerHTML = hits.length
+    ? hits.slice(0, 20).map(function(m) {
+        return '<div onclick="zhPick(this, \'' + esc(m[0]) + '\')">' + esc(m[3] + (m[4] ? ' ' + m[4] : '')) +
+          '<small>' + esc(m[1] + (m[5] ? '・' + m[5] : '')) + '</small></div>';
+      }).join('') + (hits.length > 20 ? '<div style="color:#8895a2;cursor:default">ほか' + (hits.length - 20) + '件（もう少し詳しく打つと絞れます）</div>' : '')
+    : '<div style="color:#8895a2;cursor:default">見つかりません。カテゴリから選ぶか「一覧に無い（手入力）」を使ってください</div>';
+  box.style.display = '';
+}
+/* 候補をタップ → カテゴリ・線種・材料をその材料に合わせて選んだ状態にする */
+function zhPick(el, code) {
+  var row = el.closest('.zh-row');
+  var m = zhMasterGet(code);
+  if (!m) return;
+  var cat = row.querySelector('.zh-cat');
+  cat.value = m[1];
+  zhCatChanged(cat);
+  var kd = row.querySelector('.zh-kind');
+  if (kd.style.display !== 'none') {
+    kd.value = zhCableKinds().indexOf(m[2] || 'その他') >= 0 ? (m[2] || 'その他') : '__other__';
+    zhFillItems(row);
+  }
+  var it = row.querySelector('.zh-item');
+  it.value = code;
+  zhItemChanged(it);
+  var s = row.querySelector('.zh-s'), box = row.querySelector('.zh-res');
+  s.value = ''; box.style.display = 'none'; box.innerHTML = '';
 }
 
 function zhDelRow(x) {
@@ -3377,7 +3449,16 @@ function zhFillItems(row) {
     if (!groups[g]) { groups[g] = []; order.push(g); }
     groups[g].push(m);
   });
+  // バッチ26.3: 先頭に「★ よく使う」（今までの実績＝名鑑の使用案件数＋ポータルの使用報告の多い順）
+  var top = [];
+  order.forEach(function(g) { groups[g].forEach(function(m) { if (Number(m[8]) > 0) top.push(m); }); });
+  top.sort(function(x, y) { return (Number(y[8]) || 0) - (Number(x[8]) || 0); });
+  top = top.slice(0, ZH_TOP);
+  var opt = function(m) {
+    return '<option value="' + esc(m[0]) + '">' + esc(m[3] + (m[4] ? ' ' + m[4] : '') + (m[5] ? '（' + m[5] + '）' : '')) + '</option>';
+  };
   it.innerHTML = '<option value="">材料を選ぶ</option>' +
+    (top.length ? '<optgroup label="★ よく使う">' + top.map(opt).join('') + '</optgroup>' : '') +
     order.map(function(g) {
       return '<optgroup label="' + esc(g) + '">' + groups[g].map(function(m) {
         return '<option value="' + esc(m[0]) + '">' + esc(m[3] + (m[4] ? ' ' + m[4] : '') + (m[5] ? '（' + m[5] + '）' : '')) + '</option>';
@@ -3437,11 +3518,12 @@ function zhPhotoLinks(photo) {
 }
 
 function zhLoad() {
-  zhLoadFiles(); // この現場の材料資料も併せて更新（バッチ5）
+  if (zhKind !== '見積') zhLoadFiles(); // この現場の材料資料も併せて更新（バッチ5）
   var list = document.getElementById('zhList');
-  if (!zhCase) { if (list) list.innerHTML = '<div class="empty">現場を選択してください</div>'; return; }
+  var tg = zhTarget();
+  if (!tg.name) { if (list) list.innerHTML = '<div class="empty">' + (zhKind === '見積' ? '件名を入力してください' : '現場を選択してください') + '</div>'; return; }
   if (list) list.innerHTML = '<div class="skel-wrap"><div class="skel skel-card"></div><div class="skel skel-card"></div><div class="skel skel-card"></div></div>';
-  run('api_getZairyoHokoku', [TOKEN, zhCase, zhDay, zhKind], function(r) {
+  run('api_getZairyoHokoku', [TOKEN, tg.name, tg.day, zhKind], function(r) {
     if (V !== 'zairyo') return;
     var list = document.getElementById('zhList');
     if (!list) return;
@@ -3463,7 +3545,9 @@ function zhLoad() {
 }
 
 function zhSubmit() {
-  if (!zhCase) { toast('現場を選択してください'); return; }
+  var tg = zhTarget();
+  if (!zhKind) { toast('何の報告かを選んでください'); return; }
+  if (!tg.name) { toast(zhKind === '見積' ? '件名を入力してください' : '現場を選択してください'); return; }
   var items = [], bad = '';
   document.querySelectorAll('#zhRows .zh-row').forEach(function(row) {
     var h = row.querySelector('.zh-h'), q = row.querySelector('.zh-q'), u = row.querySelector('.zh-u');
@@ -3493,8 +3577,8 @@ function zhSubmit() {
   };
   var send = function(photos) {
     var kindSent = zhKind;
-    gasCall('api_addZairyoHokoku', [TOKEN, zhCase, zhDay, items, memoEl ? memoEl.value : '', photos || [], kindSent,
-      kindSent === '見積' ? zhKenmei.trim() : ''],
+    gasCall('api_addZairyoHokoku', [TOKEN, tg.name, tg.day, items, memoEl ? memoEl.value : '', photos || [], kindSent,
+      kindSent === '見積' ? tg.name : ''],
       function(r) {
         document.getElementById('busy').style.display = 'none';
         if (btn) btn.disabled = false;
