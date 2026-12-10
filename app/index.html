@@ -3098,6 +3098,7 @@ var zhManualOn = false; // バッチ10.1: 「その他（手入力）」選択�
 var zhKind = '実績';    // バッチ18: '実績'（使った材料）| '見積'（見積用・これから必要な材料）
 var zhKenmei = '';      // バッチ20: 見積用の件名（送信後も保持）
 var zhMaster = null;    // バッチ26: 材料名鑑 [code, cat, child, name, model, maker, unit, url] の配列（null=未取得・'loading'・'none'=取得不可→手入力のみ）
+var ZH_KIND_MIN = 10;   // バッチ26.1: ケーブルの線種で絞り込む（10品以上の線種だけ個別に出し、少ない線種は「その他の線種」にまとめる）
 var ZH_CATS = ['ケーブル', 'ラック', 'ダクター材料', '吊り金具', '端子', '電線管・プラントチューブ', '消耗材', '工具消耗材', '電気機器', 'その他'];
 
 function zhToday() {
@@ -3302,6 +3303,7 @@ function zhAddRow() {
     '<select class="fsort zh-cat" style="flex:1;min-width:120px" onchange="zhCatChanged(this)">' +
       '<option value="">カテゴリ</option>' + ZH_CATS.map(function(c) { return '<option>' + esc(c) + '</option>'; }).join('') +
     '</select>' +
+    '<select class="fsort zh-kind" style="flex:1;min-width:120px;display:none" onchange="zhFillItems(this.closest(\'.zh-row\'))"></select>' +
     '<select class="fsort zh-item" style="flex:3;min-width:200px;max-width:100%" onchange="zhItemChanged(this)" disabled>' +
       '<option value="">← 先にカテゴリを選ぶ</option></select>' +
     '<input class="fsort zh-h" placeholder="品名・型番を入力（一覧に無い材料）" style="flex:1 1 100%;display:none">' +
@@ -3315,16 +3317,52 @@ function zhAddRow() {
 function zhCatChanged(sel) {
   var row = sel.closest('.zh-row');
   var it = row.querySelector('.zh-item');
+  var kd = row.querySelector('.zh-kind');
   var cat = sel.value;
   zhItemReset(row);
   if (!cat) {
+    kd.style.display = 'none'; kd.innerHTML = '';
     it.innerHTML = '<option value="">← 先にカテゴリを選ぶ</option>';
     it.disabled = true;
     return;
   }
+  // バッチ26.1: ケーブルは線種（子カテゴリ）で絞り込めるようにする
+  if (cat === 'ケーブル') {
+    var big = zhCableKinds();
+    kd.innerHTML = '<option value="">線種（すべて）</option>' +
+      big.map(function(k) { return '<option value="' + esc(k) + '">' + esc(k) + '</option>'; }).join('') +
+      '<option value="__other__">その他の線種</option>';
+    kd.style.display = '';
+  } else {
+    kd.style.display = 'none'; kd.innerHTML = '';
+  }
+  zhFillItems(row);
+}
+
+/* バッチ26.1: ケーブルの線種のうち ZH_KIND_MIN 品以上あるもの（名鑑の並び順） */
+function zhCableKinds() {
+  var n = {}, order = [];
+  zhMaster.forEach(function(m) {
+    if (m[1] !== 'ケーブル') return;
+    var g = m[2] || 'その他';
+    if (!n[g]) { n[g] = 0; order.push(g); }
+    n[g]++;
+  });
+  return order.filter(function(g) { return n[g] >= ZH_KIND_MIN; });
+}
+
+/* カテゴリ（＋線種）に当てはまる材料を、子カテゴリごとにまとめて材料プルダウンへ */
+function zhFillItems(row) {
+  var cat = row.querySelector('.zh-cat').value;
+  var it = row.querySelector('.zh-item');
+  var kd = row.querySelector('.zh-kind');
+  var kind = (kd && kd.style.display !== 'none') ? kd.value : '';
+  var big = kind === '__other__' ? zhCableKinds() : [];
+  zhItemReset(row);
   var groups = {}, order = [];
   zhMaster.forEach(function(m) {
     if (m[1] !== cat) return;
+    if (kind === '__other__' ? big.indexOf(m[2] || 'その他') >= 0 : (kind && (m[2] || 'その他') !== kind)) return;
     var g = m[2] || 'その他';
     if (!groups[g]) { groups[g] = []; order.push(g); }
     groups[g].push(m);
