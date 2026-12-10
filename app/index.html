@@ -3097,6 +3097,8 @@ var zhGenbaList = null; // バッチ10: スケジュール取引先タイトル�
 var zhManualOn = false; // バッチ10.1: 「その他（手入力）」選択中か（見積段階の材料など）
 var zhKind = '実績';    // バッチ18: '実績'（使った材料）| '見積'（見積用・これから必要な材料）
 var zhKenmei = '';      // バッチ20: 見積用の件名（送信後も保持）
+var zhMaster = null;    // バッチ26: 材料名鑑 [code, cat, child, name, model, maker, unit, url] の配列（null=未取得・'loading'・'none'=取得不可→手入力のみ）
+var ZH_CATS = ['ケーブル', 'ラック', 'ダクター材料', '吊り金具', '端子', '電線管・プラントチューブ', '消耗材', '工具消耗材', '電気機器', 'その他'];
 
 function zhToday() {
   var d = new Date();
@@ -3108,6 +3110,16 @@ function renderZairyoHokoku() {
   if (!zhDay) zhDay = zhToday();
   // バッチ10: 現場プルダウンはスケジュール（配置スプシ）の取引先タイトルを使う。
   // 未取得なら非同期で取得して再描画。取得不可（旧GAS等）は案件リストにフォールバック
+  // バッチ26: 材料名鑑（材料DBの材料マスタ）を取得。取れなければ従来の手入力行のまま
+  if (zhMaster === null) {
+    zhMaster = 'loading';
+    gasCall('api_getZairyoMaster', [TOKEN],
+      function(r) {
+        zhMaster = (r && r.ok && r.items && r.items.length) ? r.items : 'none';
+        if (V === 'zairyo') render();
+      },
+      function(e) { zhMaster = 'none'; if (V === 'zairyo') render(); });
+  }
   if (zhGenbaList === null) {
     zhGenbaList = 'loading';
     gasCall('api_getZairyoGenba', [TOKEN],
@@ -3177,6 +3189,9 @@ function renderZairyoHokoku() {
     '<div class="sec"><h4 style="font-size:11px;color:#8895a2;margin-bottom:6px">この現場×日付の' + (isMit ? '見積用' : '使用実績') + 'の報告済み一覧（⚠ ここにある分は入力しない）</h4>' +
       '<div id="zhList"><div class="empty">現場を選択してください</div></div></div>' +
     '<div class="sec"><h4 style="font-size:11px;color:#8895a2;margin-bottom:6px">' + (isMit ? '見積用の材料（これから必要な材料）を報告（差分だけ）' : '新しく使った材料を報告（差分だけ）') + '</h4>' +
+      (Array.isArray(zhMaster)
+        ? '<div style="font-size:10.5px;color:#8895a2;margin-bottom:6px">カテゴリ → 材料の順に選んでください。一覧に無い材料は「✏️ 一覧に無い（手入力）」を選んで品名を書いてください</div>'
+        : (zhMaster === 'loading' ? '<div style="font-size:10.5px;color:#8895a2;margin-bottom:6px">材料一覧を読み込み中...</div>' : '')) +
       '<div id="zhRows"></div>' +
       '<a class="addr-link" onclick="zhAddRow()">＋ 行を追加</a>' +
       '<div style="margin-top:8px;max-width:420px">' +
@@ -3271,12 +3286,91 @@ function zhAddRow() {
   if (!rowsEl) return;
   var div = document.createElement('div');
   div.className = 'zh-row';
-  div.style.cssText = 'display:flex;gap:6px;margin-bottom:6px;flex-wrap:nowrap';
+  if (!Array.isArray(zhMaster)) {
+    // 材料一覧が取れないときは従来どおりの手入力行
+    div.style.cssText = 'display:flex;gap:6px;margin-bottom:6px;flex-wrap:nowrap';
+    div.innerHTML =
+      '<input class="fsort zh-h" placeholder="品目（例: IV1.6）" style="flex:2;min-width:110px">' +
+      '<input class="fsort zh-q" placeholder="数量" style="flex:1;min-width:55px">' +
+      '<input class="fsort zh-u" placeholder="単位" style="flex:1;min-width:45px">';
+    rowsEl.appendChild(div);
+    return;
+  }
+  // バッチ26: カテゴリ → 材料（材料名鑑から選ぶ）＋数量・単位。一覧に無い物は手入力
+  div.style.cssText = 'display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;padding-bottom:8px;border-bottom:1px dashed #e3e8ed';
   div.innerHTML =
-    '<input class="fsort zh-h" placeholder="品目（例: IV1.6）" style="flex:2;min-width:110px">' +
-    '<input class="fsort zh-q" placeholder="数量" style="flex:1;min-width:55px">' +
-    '<input class="fsort zh-u" placeholder="単位" style="flex:1;min-width:45px">';
+    '<select class="fsort zh-cat" style="flex:1;min-width:120px" onchange="zhCatChanged(this)">' +
+      '<option value="">カテゴリ</option>' + ZH_CATS.map(function(c) { return '<option>' + esc(c) + '</option>'; }).join('') +
+    '</select>' +
+    '<select class="fsort zh-item" style="flex:3;min-width:200px;max-width:100%" onchange="zhItemChanged(this)" disabled>' +
+      '<option value="">← 先にカテゴリを選ぶ</option></select>' +
+    '<input class="fsort zh-h" placeholder="品名・型番を入力（一覧に無い材料）" style="flex:1 1 100%;display:none">' +
+    '<input class="fsort zh-q" placeholder="数量" inputmode="decimal" style="width:80px">' +
+    '<input class="fsort zh-u" placeholder="単位" style="width:60px">' +
+    '<a class="zh-link" target="_blank" style="display:none;align-self:center;font-size:12px">🔗商品ページ</a>';
   rowsEl.appendChild(div);
+}
+
+/* バッチ26: カテゴリを選んだら、その材料を子カテゴリごとにまとめて材料プルダウンへ */
+function zhCatChanged(sel) {
+  var row = sel.closest('.zh-row');
+  var it = row.querySelector('.zh-item');
+  var cat = sel.value;
+  zhItemReset(row);
+  if (!cat) {
+    it.innerHTML = '<option value="">← 先にカテゴリを選ぶ</option>';
+    it.disabled = true;
+    return;
+  }
+  var groups = {}, order = [];
+  zhMaster.forEach(function(m) {
+    if (m[1] !== cat) return;
+    var g = m[2] || 'その他';
+    if (!groups[g]) { groups[g] = []; order.push(g); }
+    groups[g].push(m);
+  });
+  it.innerHTML = '<option value="">材料を選ぶ</option>' +
+    order.map(function(g) {
+      return '<optgroup label="' + esc(g) + '">' + groups[g].map(function(m) {
+        return '<option value="' + esc(m[0]) + '">' + esc(m[3] + (m[4] ? ' ' + m[4] : '') + (m[5] ? '（' + m[5] + '）' : '')) + '</option>';
+      }).join('') + '</optgroup>';
+    }).join('') +
+    '<option value="__manual__">✏️ 一覧に無い（手入力）</option>';
+  it.disabled = false;
+}
+
+function zhItemReset(row) {
+  var h = row.querySelector('.zh-h'), u = row.querySelector('.zh-u'), a = row.querySelector('.zh-link');
+  h.style.display = 'none'; h.value = '';
+  if (u.dataset.auto) { u.value = ''; delete u.dataset.auto; }
+  a.style.display = 'none'; a.removeAttribute('href');
+}
+
+/* バッチ26: 材料を選んだら単位を入れ、商品ページのリンクを出す。手入力なら品名欄を出す */
+function zhItemChanged(sel) {
+  var row = sel.closest('.zh-row');
+  zhItemReset(row);
+  if (sel.value === '__manual__') {
+    var h = row.querySelector('.zh-h');
+    h.style.display = '';
+    h.focus();
+    return;
+  }
+  var m = zhMasterGet(sel.value);
+  if (!m) return;
+  var u = row.querySelector('.zh-u');
+  if (m[6] && !u.value) { u.value = m[6]; u.dataset.auto = '1'; }
+  if (m[7] && /^https:\/\//.test(m[7])) {
+    var a = row.querySelector('.zh-link');
+    a.href = m[7];
+    a.style.display = '';
+  }
+}
+
+function zhMasterGet(code) {
+  if (!Array.isArray(zhMaster) || !code) return null;
+  for (var i = 0; i < zhMaster.length; i++) if (zhMaster[i][0] === code) return zhMaster[i];
+  return null;
 }
 
 // 写真リンクセル（カンマ区切りURL → 📷1 📷2 ... のリンク列）
@@ -3314,13 +3408,21 @@ function zhLoad() {
 
 function zhSubmit() {
   if (!zhCase) { toast('現場を選択してください'); return; }
-  var items = [];
+  var items = [], bad = '';
   document.querySelectorAll('#zhRows .zh-row').forEach(function(row) {
     var h = row.querySelector('.zh-h'), q = row.querySelector('.zh-q'), u = row.querySelector('.zh-u');
-    if (h && h.value.trim()) {
-      items.push({ hinmoku: h.value.trim(), qty: q ? q.value.trim() : '', unit: u ? u.value.trim() : '' });
+    var sel = row.querySelector('.zh-item');
+    var m = sel ? zhMasterGet(sel.value) : null; // バッチ26: 一覧から選んだ材料（品名＝名鑑の品名＋型番・材料コード付き）
+    var name = m ? (m[3] + (m[4] ? ' ' + m[4] : '')) : (h ? h.value.trim() : '');
+    if (name) {
+      items.push({ hinmoku: name, qty: q ? q.value.trim() : '', unit: u ? u.value.trim() : '', code: m ? m[0] : '' });
+    } else if (!bad && sel && sel.value === '__manual__') {
+      bad = '「一覧に無い（手入力）」を選んだ行の品名を入力してください';
+    } else if (!bad && q && q.value.trim()) {
+      bad = '数量だけの行があります。材料を選んでください';
     }
   });
+  if (bad) { toast(bad); return; }
   if (!items.length) { toast('品目を1件以上入力してください'); return; }
   var memoEl = document.getElementById('zhMemo');
   var btn = document.getElementById('zhSendBtn');
