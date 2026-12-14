@@ -4118,17 +4118,70 @@ function renderKeihiApproval() {
   run('api_getKeihiAdmin', [TOKEN], function(r) { if (V === 'keihiadmin') drawKeihiApproval(r); });
 }
 
+// 経費承認の表示条件（バッチ27.1・2026-12-15 CEO指示: 未対応/対応済みのタブ＋人名・月・ステータスで絞り込み）
+// 未対応=確認中・承認・差戻（差戻は本人の出し直し待ち）／対応済み=完了3種＋取消
+var KEIHI_OPEN_STATUSES = ['確認中', '承認', '差戻'];
+var keihiAdmFilter = { tab: 'open', name: '', month: '', status: '' };
+
+function keihiIsOpen(status) { return KEIHI_OPEN_STATUSES.indexOf(status) >= 0; }
+
+function keihiAdmSet(k, v) {
+  keihiAdmFilter[k] = v;
+  if (k === 'tab') keihiAdmFilter.status = ''; // タブを替えたらステータスの絞り込みは解除（タブに無い状態が残らないように）
+  drawKeihiApprovalList();
+}
+
 function drawKeihiApproval(r) {
   var body = document.getElementById('keihiAdmBody');
   if (!body) return;
   if (!r || !r.ok) { body.innerHTML = '<div class="empty">' + esc((r && r.error) || 'エラー') + '</div>'; return; }
   keihiAdminCache = r.items || [];
+  drawKeihiApprovalList();
+}
+
+function drawKeihiApprovalList() {
+  var body = document.getElementById('keihiAdmBody');
+  if (!body) return;
+  var f = keihiAdmFilter;
   var note = '<p style="font-size:11px;color:#8895a2;margin-bottom:8px">状態を選んで「変更」を押すと経費精算シートに即反映されます。<br>' +
     '完了は支払い方で選びます: <b>振込済（完了）</b>=本人の立替を振込んだ／<b>会社カード（完了）</b>=会社カードで払った（振込不要）／' +
     '<b>会社現金払い（完了）</b>=会社が現金で払った（振込不要）。<br>' +
     '残タスク連携（毎時）: 確認中・承認=タスク化／それ以外=タスク削除。</p>';
   if (!keihiAdminCache.length) { body.innerHTML = note + '<div class="empty">申請はまだありません</div>'; return; }
-  var rows = keihiAdminCache.map(function(it, i) {
+
+  var openCnt = keihiAdminCache.filter(function(it) { return keihiIsOpen(it.status); }).length;
+  var inTab = keihiAdminCache.map(function(it, i) { return { it: it, i: i }; }).filter(function(x) {
+    return (f.tab === 'open') === keihiIsOpen(x.it.status);
+  });
+  // 絞り込みの選択肢はタブ内のデータから作る
+  var uniq = function(arr) { return arr.filter(function(v, k) { return v && arr.indexOf(v) === k; }); };
+  var names = uniq(inTab.map(function(x) { return x.it.name; })).sort();
+  var months = uniq(inTab.map(function(x) { return String(x.it.date || '').slice(0, 7); })).sort().reverse();
+  var statuses = KEIHI_STATUS_LIST.filter(function(s) { return (f.tab === 'open') === keihiIsOpen(s); });
+  var sel = function(key, label, list, fmt) {
+    return '<select class="fsort" onchange="keihiAdmSet(\'' + key + '\', this.value)"><option value="">' + label + '：すべて</option>' +
+      list.map(function(v) {
+        return '<option value="' + esc(v) + '"' + (v === f[key] ? ' selected' : '') + '>' + esc(fmt ? fmt(v) : v) + '</option>';
+      }).join('') + '</select>';
+  };
+  var shown = inTab.filter(function(x) {
+    return (!f.name || x.it.name === f.name) &&
+      (!f.month || String(x.it.date || '').slice(0, 7) === f.month) &&
+      (!f.status || x.it.status === f.status);
+  }).sort(function(a, b) { return String(b.it.date).localeCompare(String(a.it.date)) || b.i - a.i; }); // 使った日の新しい順
+  var total = shown.reduce(function(t, x) { return t + Number(x.it.amount || 0); }, 0);
+
+  var tabs = '<div style="display:flex;gap:6px;margin-bottom:8px">' +
+    '<span class="chipbtn' + (f.tab === 'open' ? ' on' : '') + '" onclick="keihiAdmSet(\'tab\', \'open\')">未対応（' + openCnt + '）</span>' +
+    '<span class="chipbtn' + (f.tab === 'done' ? ' on' : '') + '" onclick="keihiAdmSet(\'tab\', \'done\')">対応済み（' + (keihiAdminCache.length - openCnt) + '）</span></div>';
+  var filters = '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px">' +
+    sel('name', '人名', names) +
+    sel('month', '月', months, function(m) { return m.replace('-', '年') + '月'; }) +
+    sel('status', 'ステータス', statuses, keihiStatusLabel) +
+    '<span style="font-size:12px;color:#445">' + shown.length + '件・合計 <b>' + total.toLocaleString() + '円</b></span></div>';
+
+  var rows = shown.map(function(x) {
+    var it = x.it, i = x.i;
     var opts = KEIHI_STATUS_LIST.map(function(s) {
       return '<option value="' + s + '"' + (s === it.status ? ' selected' : '') + '>' + keihiStatusLabel(s) + '</option>';
     }).join('');
@@ -4139,7 +4192,9 @@ function drawKeihiApproval(r) {
       '<td style="white-space:nowrap"><select class="fsort" id="ksSel_' + i + '">' + opts + '</select> ' +
       '<span class="chipbtn" onclick="keihiSetStatus(' + i + ')">変更</span></td></tr>';
   }).join('');
-  body.innerHTML = note + '<table class="lt"><tr><th>提出日</th><th>氏名</th><th>日付</th><th>金額</th><th>内容</th><th>領収書</th><th>状態</th><th>状態変更</th></tr>' + rows + '</table>';
+  body.innerHTML = note + tabs + filters + (rows
+    ? '<table class="lt"><tr><th>提出日</th><th>氏名</th><th>日付</th><th>金額</th><th>内容</th><th>領収書</th><th>状態</th><th>状態変更</th></tr>' + rows + '</table>'
+    : '<div class="empty">' + (f.tab === 'open' ? '未対応の申請はありません' : '該当する申請はありません') + '</div>');
 }
 
 function keihiSetStatus(i) {
