@@ -4125,8 +4125,11 @@ var keihiAdmFilter = { tab: 'open', name: '', month: '', status: '' };
 
 function keihiIsOpen(status) { return KEIHI_OPEN_STATUSES.indexOf(status) >= 0; }
 
+var keihiAdmChecked = {}; // まとめて変更の選択（key→true・バッチ27.2）
+
 function keihiAdmSet(k, v) {
   keihiAdmFilter[k] = v;
+  keihiAdmChecked = {}; // 絞り込みを変えたら選択は解除（見えない行を変更しないように）
   if (k === 'tab') keihiAdmFilter.status = ''; // タブを替えたらステータスの絞り込みは解除（タブに無い状態が残らないように）
   drawKeihiApprovalList();
 }
@@ -4136,6 +4139,7 @@ function drawKeihiApproval(r) {
   if (!body) return;
   if (!r || !r.ok) { body.innerHTML = '<div class="empty">' + esc((r && r.error) || 'エラー') + '</div>'; return; }
   keihiAdminCache = r.items || [];
+  keihiAdmChecked = {};
   drawKeihiApprovalList();
 }
 
@@ -4179,13 +4183,23 @@ function drawKeihiApprovalList() {
     sel('month', '月', months, function(m) { return m.replace('-', '年') + '月'; }) +
     sel('status', 'ステータス', statuses, keihiStatusLabel) +
     '<span style="font-size:12px;color:#445">' + shown.length + '件・合計 <b>' + total.toLocaleString() + '円</b></span></div>';
+  keihiAdmShown = shown.map(function(x) { return x.i; });
+  var bulkOpts = KEIHI_STATUS_LIST.map(function(s) {
+    return '<option value="' + s + '">' + keihiStatusLabel(s) + '</option>';
+  }).join('');
+  var bulk = '<div id="ksBulk" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px;padding:6px 8px;background:#f4f7fa;border-radius:8px">' +
+    '<span id="ksBulkInfo" style="font-size:12px;color:#445"></span>' +
+    '<select class="fsort" id="ksBulkSel"><option value="">まとめて変更する状態…</option>' + bulkOpts + '</select>' +
+    '<span class="chipbtn" onclick="keihiBulkApply()">選んだ分を変更</span></div>';
 
   var rows = shown.map(function(x) {
     var it = x.it, i = x.i;
     var opts = KEIHI_STATUS_LIST.map(function(s) {
       return '<option value="' + s + '"' + (s === it.status ? ' selected' : '') + '>' + keihiStatusLabel(s) + '</option>';
     }).join('');
-    return '<tr><td>' + esc(it.submitted) + '</td><td><b>' + esc(it.name) + '</b></td><td>' + esc(it.date) + '</td>' +
+    return '<tr><td><input type="checkbox" id="ksChk_' + i + '" onchange="keihiAdmCheck(' + i + ', this.checked)"' +
+      (keihiAdmChecked[it.key] ? ' checked' : '') + ' style="width:18px;height:18px"></td>' +
+      '<td>' + esc(it.submitted) + '</td><td><b>' + esc(it.name) + '</b></td><td>' + esc(it.date) + '</td>' +
       '<td style="text-align:right">' + Number(it.amount || 0).toLocaleString() + '円</td>' +
       '<td>' + esc(it.memo) + '</td><td>' + keihiPhotoLinks(it.photo) + '</td>' +
       '<td>' + keihiStatusChip(it.status) + '</td>' +
@@ -4193,8 +4207,51 @@ function drawKeihiApprovalList() {
       '<span class="chipbtn" onclick="keihiSetStatus(' + i + ')">変更</span></td></tr>';
   }).join('');
   body.innerHTML = note + tabs + filters + (rows
-    ? '<table class="lt"><tr><th>提出日</th><th>氏名</th><th>日付</th><th>金額</th><th>内容</th><th>領収書</th><th>状態</th><th>状態変更</th></tr>' + rows + '</table>'
+    ? bulk + '<table class="lt"><tr><th><input type="checkbox" id="ksChkAll" onchange="keihiAdmCheckAll(this.checked)" title="表示中をすべて選択" style="width:18px;height:18px"></th><th>提出日</th><th>氏名</th><th>日付</th><th>金額</th><th>内容</th><th>領収書</th><th>状態</th><th>状態変更</th></tr>' + rows + '</table>'
     : '<div class="empty">' + (f.tab === 'open' ? '未対応の申請はありません' : '該当する申請はありません') + '</div>');
+  keihiBulkInfo();
+}
+
+/* ---- 経費承認: まとめて変更（バッチ27.2） ---- */
+var keihiAdmShown = []; // 表示中の行（keihiAdminCache の添字）
+function keihiAdmCheck(i, on) {
+  var it = keihiAdminCache[i]; if (!it) return;
+  if (on) keihiAdmChecked[it.key] = true; else delete keihiAdmChecked[it.key];
+  keihiBulkInfo();
+}
+function keihiAdmCheckAll(on) {
+  keihiAdmShown.forEach(function(i) {
+    var it = keihiAdminCache[i]; if (!it) return;
+    if (on) keihiAdmChecked[it.key] = true; else delete keihiAdmChecked[it.key];
+    var c = document.getElementById('ksChk_' + i); if (c) c.checked = on;
+  });
+  keihiBulkInfo();
+}
+function keihiBulkSelected() {
+  return keihiAdmShown.map(function(i) { return keihiAdminCache[i]; })
+    .filter(function(it) { return it && keihiAdmChecked[it.key]; });
+}
+function keihiBulkInfo() {
+  var el = document.getElementById('ksBulkInfo'); if (!el) return;
+  var sel = keihiBulkSelected();
+  var sum = sel.reduce(function(t, it) { return t + Number(it.amount || 0); }, 0);
+  el.innerHTML = sel.length ? '<b>' + sel.length + '件</b>選択中（' + sum.toLocaleString() + '円）' : 'チェックした申請をまとめて変更できます';
+  var all = document.getElementById('ksChkAll');
+  if (all) all.checked = sel.length > 0 && sel.length === keihiAdmShown.length;
+}
+function keihiBulkApply() {
+  var sel = keihiBulkSelected();
+  var st = (document.getElementById('ksBulkSel') || {}).value || '';
+  if (!sel.length) { toast('変更する申請にチェックを入れてください'); return; }
+  if (!st) { toast('変更する状態を選んでください'); return; }
+  var sum = sel.reduce(function(t, it) { return t + Number(it.amount || 0); }, 0);
+  var names = sel.map(function(it) { return it.name; }).filter(function(v, k, a) { return a.indexOf(v) === k; }).join('・');
+  if (!window.confirm(sel.length + '件（' + names + '・合計' + sum.toLocaleString() + '円）を「' + keihiStatusLabel(st) + '」に変更しますか？')) return;
+  run('api_setKeihiStatusBulk', [TOKEN, sel.map(function(it) { return it.key; }), st], function(r) {
+    if (r && r.ok === false) { toast('エラー: ' + (r.error || '変更できませんでした')); return; }
+    toast((r && r.count) + '件を「' + keihiStatusLabel(st) + '」に変更しました');
+    renderKeihiApproval();
+  });
 }
 
 function keihiSetStatus(i) {
