@@ -299,6 +299,10 @@ table.lt { border-collapse:collapse; width:100%; background:#fff; border-radius:
 .kogu-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:9px; padding:12px 16px; }
 .kogu-card { background:#fff; border-radius:10px; padding:10px 11px; box-shadow:0 1px 3px rgba(0,0,0,.12); }
 .kogu-card.out { background:#fdf8ef; }
+.kogu-card.sel { outline:2px solid #1976d2; }
+.kogu-chk { display:flex; align-items:flex-start; gap:6px; cursor:pointer; }
+.kogu-chk input { width:20px; height:20px; flex:none; margin:0; }
+.kogu-bulk { position:sticky; bottom:0; z-index:5; display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 16px; background:#fff; border-top:1px solid #d5dce2; box-shadow:0 -2px 6px rgba(0,0,0,.08); }
 .kogu-name { font-size:13px; font-weight:bold; color:#1565c0; margin-bottom:7px; }
 .kogu-btns { display:flex; gap:6px; }
 .kogu-btn { flex:1; padding:9px 4px; min-height:40px; border-radius:8px; border:1px solid #d5dce2; background:#fff; color:#667; font-size:12px; cursor:pointer; }
@@ -3616,6 +3620,8 @@ var koguGenba = '';          // 持出先の現場（端末に記憶・持出中
 try { koguGenba = localStorage.getItem('koguGenba') || ''; } catch (e) { /* 保存不可の端末は毎回入力 */ }
 var koguYm = '';             // 月別表示の対象月 'yyyy-MM'（空=今月）
 var koguGenbaList = null;    // 現場の候補（スケジュールの取引先タイトル・材料報告と同じ）
+var koguChecked = {};        // バッチ28: まとめて持出/返却の選択（工具名→true）
+var koguTools = [];          // 直近に描画した工具一覧（選択の持出中/事務所の内訳用）
 
 function renderKogu() {
   var el = document.getElementById('view');
@@ -3670,13 +3676,20 @@ function drawKogu(r) {
   if (koguSub === 'out') { el.innerHTML = subHtml + bar + koguOutHtml(outTools); icons(); return; }
   if (koguSub === 'month') { el.innerHTML = subHtml + '<div id="koguMonth"><div class="empty">読み込み中...</div></div>'; icons(); koguLoadMonth(); return; }
 
-  var cards = r.tools.map(function(t) {
+  koguTools = r.tools;
+  // 一覧から消えた工具の選択は外す
+  Object.keys(koguChecked).forEach(function(n) {
+    if (!r.tools.some(function(t) { return t.name === n; })) delete koguChecked[n];
+  });
+  var cards = r.tools.map(function(t, ti) {
     var out = t.state === '持出中';
     var meta = out
       ? esc((t.who || '不明') + ' が持出中' + (t.genba ? '［' + t.genba + '］' : '') + (t.at ? '（' + t.at + '）' : ''))
       : (t.who ? esc(t.who + ' が返却' + (t.at ? '（' + t.at + '）' : '')) : '');
-    return '<div class="kogu-card' + (out ? ' out' : '') + '">' +
-      '<div class="kogu-name">' + esc(t.name) + '</div>' +
+    var on = !!koguChecked[t.name];
+    return '<div class="kogu-card' + (out ? ' out' : '') + (on ? ' sel' : '') + '" id="koguCard_' + ti + '">' +
+      '<label class="kogu-chk"><input type="checkbox"' + (on ? ' checked' : '') + ' onchange="koguCheck(' + ti + ', this.checked)">' +
+      '<span class="kogu-name">' + esc(t.name) + '</span></label>' +
       '<div class="kogu-btns">' +
         '<button class="kogu-btn' + (!out ? ' on-office' : '') + '"' + (!out ? ' disabled' : '') +
           ' onclick="koguSet(\'' + esc(t.name) + '\',\'事務所\')">事務所</button>' +
@@ -3704,11 +3717,67 @@ function drawKogu(r) {
     '</div>';
   el.innerHTML = subHtml + bar + genbaHtml +
     '<div class="kogu-grid">' + cards + '</div>' +
+    '<div class="kogu-bulk" id="koguBulk" style="display:none">' +
+      '<span id="koguBulkInfo" style="font-size:13px;color:#334"></span>' +
+      '<span class="chipbtn" style="background:#fdf3e3;border-color:#e0b26b" onclick="koguBulk(\'持出中\')">まとめて持出</span>' +
+      '<span class="chipbtn" style="background:#e8f5e9;border-color:#8bc34a" onclick="koguBulk(\'事務所\')">まとめて返却</span>' +
+      '<a class="addr-link" onclick="koguCheckClear()">選択を外す</a>' +
+    '</div>' +
     (histRows
       ? '<div class="tbl-wrap"><h4 style="font-size:11px;color:#8895a2;margin-bottom:6px">直近の操作履歴（20件・取消も残ります）</h4>' +
         '<table class="lt"><tr><th>日時</th><th>工具</th><th>操作</th><th>操作者</th><th>現場</th><th>備考</th></tr>' + histRows + '</table></div>'
       : '');
   icons();
+  koguBulkInfo();
+}
+
+/* ---- まとめて持出／返却（バッチ28・2026-12-15 CEO指示） ---- */
+function koguCheck(ti, on) {
+  var t = koguTools[ti]; if (!t) return;
+  if (on) koguChecked[t.name] = true; else delete koguChecked[t.name];
+  var c = document.getElementById('koguCard_' + ti); if (c) c.classList.toggle('sel', !!on);
+  koguBulkInfo();
+}
+function koguCheckClear() { koguChecked = {}; renderKogu(); }
+function koguSelected() { return koguTools.filter(function(t) { return koguChecked[t.name]; }); }
+function koguBulkInfo() {
+  var bar = document.getElementById('koguBulk'), info = document.getElementById('koguBulkInfo');
+  if (!bar || !info) return;
+  var sel = koguSelected();
+  bar.style.display = sel.length ? 'flex' : 'none';
+  var outN = sel.filter(function(t) { return t.state === '持出中'; }).length;
+  info.innerHTML = '<b>' + sel.length + '点</b>選択中（事務所 ' + (sel.length - outN) + '・持出中 ' + outN + '）';
+}
+function koguBulk(state) {
+  var sel = koguSelected();
+  if (!sel.length) { toast('工具にチェックを入れてください'); return; }
+  var g = state === '持出中' ? koguGenba : '';
+  if (state === '持出中' && !g) {
+    toast('先に「持出先の現場」を選ぶか入力してください');
+    var inp = document.getElementById('koguGenba'); if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus(); }
+    return;
+  }
+  var targets = sel.filter(function(t) { return t.state !== state; });
+  if (!targets.length) { toast('選んだ工具はすべて「' + state + '」です'); return; }
+  var label = state === '持出中' ? '持出' : '返却';
+  if (!window.confirm(targets.length + '点を' + label + 'しますか？' + (g ? '\n現場: ' + g : '') + '\n\n' +
+      targets.map(function(t) { return '・' + t.name; }).join('\n') +
+      (sel.length > targets.length ? '\n\n（すでに「' + state + '」の' + (sel.length - targets.length) + '点はそのまま）' : ''))) return;
+  document.getElementById('busy').style.display = 'block';
+  gasCall('api_setKoguBulk', [TOKEN, targets.map(function(t) { return t.name; }), state, g],
+    function(r) {
+      document.getElementById('busy').style.display = 'none';
+      koguChecked = {};
+      var n = (r && r.changed) ? r.changed.length : 0;
+      showToast(n + '点を' + label + 'しました' + (g ? '［' + g + '］' : '') + ' ✓' +
+        (r && r.skipped && r.skipped.length ? '（' + r.skipped.length + '点は変更なし）' : ''));
+      if (V === 'kogu') renderKogu();
+    },
+    function(e) {
+      document.getElementById('busy').style.display = 'none';
+      toast('エラー: ' + (e && e.message ? e.message : '変更できませんでした'));
+      if (V === 'kogu') renderKogu();
+    });
 }
 
 /* 持出中一覧: 誰が何をどの現場へ持ち出しているか（持出者ごと） */
