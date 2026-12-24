@@ -3941,6 +3941,10 @@ function keihiFormHtml() {
         '<input type="number" id="keihiAmount" class="fsort" placeholder="金額（円）" style="width:110px">' +
         '<input id="keihiMemo" class="fsort" placeholder="内容（例: ガソリン代）" style="width:180px">' +
         '<input id="keihiGenba" class="fsort" placeholder="現場（任意）" style="width:140px">' +
+        // 支払い方法（必須・初期値なし＝選び忘れ防止・バッチ28）
+        '<select id="keihiPay" class="fsort"><option value="">支払い方法を選ぶ…</option>' +
+          KEIHI_PAY_METHODS.map(function(p) { return '<option value="' + p + '">' + p + '</option>'; }).join('') +
+        '</select>' +
         '<button class="btn save" id="keihiSendBtn" style="flex:none;padding:8px 18px" onclick="keihiSubmit()">申請</button>' +
         '<a class="addr-link" id="keihiEditCancel" style="display:none;white-space:nowrap" onclick="keihiEditEnd()">変更をやめる</a>' +
       '</div>' +
@@ -3950,7 +3954,14 @@ function keihiFormHtml() {
         '<input type="file" id="keihiFileInput" accept="image/*,application/pdf,.pdf,.heic" multiple style="display:none" onchange="keihiFilesChanged(this)">' +
         '<div id="keihiFileList" style="margin-top:4px"></div>' +
       '</div>' +
-      '<p style="font-size:10.5px;color:#8895a2;margin-top:6px">領収書は写真かPDFで添付してください（原本の保管は会社のルールに従ってください）。承認・振込の処理は会社側で行います。</p></div>';
+      '<p style="font-size:10.5px;color:#8895a2;margin-top:6px">支払い方法: <b>立替払い</b>=自分のお金で払った（会社から振込）／<b>会社カード</b>・<b>会社現金</b>=会社のお金で払った（振込なし）。<br>' +
+      '領収書は写真かPDFで添付してください（原本の保管は会社のルールに従ってください）。承認・振込の処理は会社側で行います。</p></div>';
+}
+
+// 経費の支払方法（サーバ KEIHI_PAY_METHODS と同じ・J列・バッチ28）
+var KEIHI_PAY_METHODS = ['立替払い', '会社カード', '会社現金'];
+function keihiPayLabel(pay) {
+  return pay ? esc(pay) : '<span style="color:#99a">未選択</span>';
 }
 
 function renderKeihi() {
@@ -4003,14 +4014,18 @@ function keihiPhotoLinks(photo) {
   }).filter(Boolean).join(' ');
 }
 
-// 完了の3種は「（完了）」を付けて表示（シートの値は 振込済/会社カード/会社現金払い のまま・バッチ27）
-var KEIHI_DONE_STATUSES = ['振込済', '会社カード', '会社現金払い'];
+// 完了は「振込済（承認）」「会社支払（承認）」の2種（シートの値は 振込済/会社支払・バッチ28）。
+// 旧値（会社カード/会社現金払い＝バッチ27）は既存行の表示用に「（完了）」付きで残す
+var KEIHI_DONE_STATUSES = ['振込済', '会社支払'];
+var KEIHI_OLD_DONE_STATUSES = ['会社カード', '会社現金払い'];
 function keihiStatusLabel(status) {
-  return KEIHI_DONE_STATUSES.indexOf(status) >= 0 ? status + '（完了）' : status;
+  if (KEIHI_DONE_STATUSES.indexOf(status) >= 0) return status + '（承認）';
+  return KEIHI_OLD_DONE_STATUSES.indexOf(status) >= 0 ? status + '（完了）' : status;
 }
 function keihiStatusChip(status) {
   var color = { '確認中': '#a05a00;background:#fdf3e3', '承認': '#1a5ca0;background:#e8f3fe',
-                '振込済': '#2e7d32;background:#e8f5e9', '会社カード': '#2e7d32;background:#e8f5e9',
+                '振込済': '#2e7d32;background:#e8f5e9', '会社支払': '#2e7d32;background:#e8f5e9',
+                '会社カード': '#2e7d32;background:#e8f5e9',
                 '会社現金払い': '#2e7d32;background:#e8f5e9', '差戻': '#a02020;background:#fde8e8',
                 '取消': '#667;background:#eceff2' }[status] || '#667;background:#eceff2';
   return '<span style="font-size:10.5px;padding:1px 8px;border-radius:10px;white-space:nowrap;color:' + color + '">' + esc(keihiStatusLabel(status)) + '</span>';
@@ -4036,10 +4051,11 @@ function keihiLoadMine() {
         cancelBtn = '<a class="addr-link" style="white-space:nowrap" onclick="keihiEditStart(' + i + ')">✏ 変更</a> ' + cancelBtn;
       }
       return '<tr><td>' + esc(it.date) + '</td><td style="text-align:right">' + Number(it.amount || 0).toLocaleString() + '円</td>' +
+        '<td>' + keihiPayLabel(it.pay) + '</td>' +
         '<td>' + esc(it.memo) + '</td><td>' + keihiPhotoLinks(it.photo) + '</td>' +
         '<td>' + keihiStatusChip(it.status) + '</td><td>' + esc(it.submitted) + '</td><td>' + cancelBtn + '</td></tr>';
     }).join('');
-    list.innerHTML = '<table class="lt"><tr><th>日付</th><th>金額</th><th>内容</th><th>領収書</th><th>状態</th><th>提出日</th><th></th></tr>' + rows + '</table>';
+    list.innerHTML = '<table class="lt"><tr><th>日付</th><th>金額</th><th>支払い</th><th>内容</th><th>領収書</th><th>状態</th><th>提出日</th><th></th></tr>' + rows + '</table>';
   });
 }
 
@@ -4081,6 +4097,7 @@ function keihiEditStart(i) {
   var sp = keihiSplitMemo(it.memo);
   var set = function(id, v) { var e = document.getElementById(id); if (e) e.value = v; };
   set('keihiDate', it.date); set('keihiAmount', it.amount); set('keihiMemo', sp.memo); set('keihiGenba', sp.genba);
+  set('keihiPay', it.pay || ''); // 旧申請（未選択）は選び直してもらう
   keihiReceipts = []; keihiDrawFileList();
   var btn = document.getElementById('keihiSendBtn'); if (btn) btn.textContent = '変更を保存';
   var c = document.getElementById('keihiEditCancel'); if (c) c.style.display = '';
@@ -4096,7 +4113,7 @@ function keihiEditStart(i) {
 function keihiEditEnd() {
   keihiEditing = null;
   var set = function(id, v) { var e = document.getElementById(id); if (e) e.value = v; };
-  set('keihiAmount', ''); set('keihiMemo', ''); set('keihiGenba', '');
+  set('keihiAmount', ''); set('keihiMemo', ''); set('keihiGenba', ''); set('keihiPay', '');
   keihiReceipts = []; keihiDrawFileList();
   var btn = document.getElementById('keihiSendBtn'); if (btn) btn.textContent = '申請';
   var c = document.getElementById('keihiEditCancel'); if (c) c.style.display = 'none';
@@ -4108,7 +4125,9 @@ function keihiSubmit() {
   var amount = (document.getElementById('keihiAmount') || {}).value || '';
   var memo = (document.getElementById('keihiMemo') || {}).value || '';
   var genba = (document.getElementById('keihiGenba') || {}).value || '';
+  var payMethod = (document.getElementById('keihiPay') || {}).value || '';
   if (!date || !amount) { toast('日付と金額を入力してください'); return; }
+  if (!payMethod) { toast('支払い方法（立替払い／会社カード／会社現金）を選んでください'); return; }
   var btn = document.getElementById('keihiSendBtn');
   if (btn) btn.disabled = true;
   document.getElementById('busy').style.display = 'block';
@@ -4120,7 +4139,7 @@ function keihiSubmit() {
   };
   var editing = keihiEditing;
   var send = function(receipts) {
-    var payload = { date: date, amount: amount, memo: memo, genba: genba, receipts: receipts || [] };
+    var payload = { date: date, amount: amount, memo: memo, genba: genba, payMethod: payMethod, receipts: receipts || [] };
     if (editing) {
       gasCall('api_updateMyKeihi', [TOKEN, editing.key, payload],
         function(r) {
@@ -4141,6 +4160,7 @@ function keihiSubmit() {
         var a = document.getElementById('keihiAmount'); if (a) a.value = '';
         var m = document.getElementById('keihiMemo'); if (m) m.value = '';
         var g = document.getElementById('keihiGenba'); if (g) g.value = '';
+        var p = document.getElementById('keihiPay'); if (p) p.value = '';
         keihiReceipts = [];
         keihiDrawFileList();
         keihiLoadMine();
@@ -4167,10 +4187,11 @@ function drawKeihiAdmin(r) {
   var rows = r.items.map(function(it) {
     return '<tr><td>' + esc(it.submitted) + '</td><td><b>' + esc(it.name) + '</b></td><td>' + esc(it.date) + '</td>' +
       '<td style="text-align:right">' + Number(it.amount || 0).toLocaleString() + '円</td>' +
+      '<td>' + keihiPayLabel(it.pay) + '</td>' +
       '<td>' + esc(it.memo) + '</td><td>' + keihiPhotoLinks(it.photo) + '</td>' +
       '<td>' + keihiStatusChip(it.status) + '</td><td>' + esc(it.done) + '</td></tr>';
   }).join('');
-  body.innerHTML = note + '<table class="lt"><tr><th>提出日</th><th>氏名</th><th>日付</th><th>金額</th><th>内容</th><th>領収書</th><th>状態</th><th>処理日</th></tr>' + rows + '</table>';
+  body.innerHTML = note + '<table class="lt"><tr><th>提出日</th><th>氏名</th><th>日付</th><th>金額</th><th>支払い</th><th>内容</th><th>領収書</th><th>状態</th><th>処理日</th></tr>' + rows + '</table>';
 }
 
 /* =========================================================
@@ -4179,7 +4200,14 @@ function drawKeihiAdmin(r) {
    ホワイトリスト（KEIHI_STATUS_LIST と同じ）のみ受け付ける
 ========================================================= */
 var keihiAdminCache = [];
-var KEIHI_STATUS_LIST = ['確認中', '承認', '振込済', '会社カード', '会社現金払い', '差戻', '取消'];
+var KEIHI_STATUS_LIST = ['確認中', '振込済', '会社支払', '差戻', '取消']; // バッチ28で5種に（旧値は選べない）
+
+// 支払方法から完了の状態を推す（立替払い→振込済／会社カード・会社現金→会社支払・バッチ28）
+function keihiSuggestStatus(pay) {
+  if (pay === '立替払い') return '振込済';
+  if (pay === '会社カード' || pay === '会社現金') return '会社支払';
+  return '';
+}
 
 function renderKeihiApproval() {
   var el = document.getElementById('view');
@@ -4217,8 +4245,8 @@ function drawKeihiApprovalList() {
   if (!body) return;
   var f = keihiAdmFilter;
   var note = '<p style="font-size:11px;color:#8895a2;margin-bottom:8px">状態を選んで「変更」を押すと経費精算シートに即反映されます。<br>' +
-    '完了は支払い方で選びます: <b>振込済（完了）</b>=本人の立替を振込んだ／<b>会社カード（完了）</b>=会社カードで払った（振込不要）／' +
-    '<b>会社現金払い（完了）</b>=会社が現金で払った（振込不要）。<br>' +
+    '完了は2種: <b>振込済（承認）</b>=本人の立替を振込んだ／<b>会社支払（承認）</b>=会社カード・会社現金で払った（振込不要）。' +
+    '未対応の行は申請者が選んだ支払い方法から状態を選んだ状態で表示します（立替払い→振込済、会社カード・会社現金→会社支払）。<br>' +
     '残タスク連携（毎時）: 確認中・承認=タスク化／それ以外=タスク削除。</p>';
   if (!keihiAdminCache.length) { body.innerHTML = note + '<div class="empty">申請はまだありません</div>'; return; }
 
@@ -4230,7 +4258,9 @@ function drawKeihiApprovalList() {
   var uniq = function(arr) { return arr.filter(function(v, k) { return v && arr.indexOf(v) === k; }); };
   var names = uniq(inTab.map(function(x) { return x.it.name; })).sort();
   var months = uniq(inTab.map(function(x) { return String(x.it.date || '').slice(0, 7); })).sort().reverse();
-  var statuses = KEIHI_STATUS_LIST.filter(function(s) { return (f.tab === 'open') === keihiIsOpen(s); });
+  // 旧値（承認・会社カード・会社現金払い）の行があれば絞り込みの選択肢にも出す
+  var statuses = uniq(KEIHI_STATUS_LIST.concat(inTab.map(function(x) { return x.it.status; })))
+    .filter(function(s) { return (f.tab === 'open') === keihiIsOpen(s); });
   var sel = function(key, label, list, fmt) {
     return '<select class="fsort" onchange="keihiAdmSet(\'' + key + '\', this.value)"><option value="">' + label + '：すべて</option>' +
       list.map(function(v) {
@@ -4263,20 +4293,24 @@ function drawKeihiApprovalList() {
 
   var rows = shown.map(function(x) {
     var it = x.it, i = x.i;
-    var opts = KEIHI_STATUS_LIST.map(function(s) {
-      return '<option value="' + s + '"' + (s === it.status ? ' selected' : '') + '>' + keihiStatusLabel(s) + '</option>';
+    // 確認中・承認の行は支払方法から推した完了状態を初期選択（それ以外は今の状態）
+    var pick = ((it.status === '確認中' || it.status === '承認') && keihiSuggestStatus(it.pay)) || it.status;
+    var list = KEIHI_STATUS_LIST.indexOf(it.status) >= 0 ? KEIHI_STATUS_LIST : [it.status].concat(KEIHI_STATUS_LIST); // 旧値の行は今の値も表示
+    var opts = list.map(function(s) {
+      return '<option value="' + s + '"' + (s === pick ? ' selected' : '') + '>' + keihiStatusLabel(s) + '</option>';
     }).join('');
     return '<tr><td><input type="checkbox" id="ksChk_' + i + '" onchange="keihiAdmCheck(' + i + ', this.checked)"' +
       (keihiAdmChecked[it.key] ? ' checked' : '') + ' style="width:18px;height:18px"></td>' +
       '<td>' + esc(it.submitted) + '</td><td><b>' + esc(it.name) + '</b></td><td>' + esc(it.date) + '</td>' +
       '<td style="text-align:right">' + Number(it.amount || 0).toLocaleString() + '円</td>' +
+      '<td>' + keihiPayLabel(it.pay) + '</td>' +
       '<td>' + esc(it.memo) + '</td><td>' + keihiPhotoLinks(it.photo) + '</td>' +
       '<td>' + keihiStatusChip(it.status) + '</td>' +
       '<td style="white-space:nowrap"><select class="fsort" id="ksSel_' + i + '">' + opts + '</select> ' +
       '<span class="chipbtn" onclick="keihiSetStatus(' + i + ')">変更</span></td></tr>';
   }).join('');
   body.innerHTML = note + tabs + filters + (rows
-    ? bulk + '<table class="lt"><tr><th><input type="checkbox" id="ksChkAll" onchange="keihiAdmCheckAll(this.checked)" title="表示中をすべて選択" style="width:18px;height:18px"></th><th>提出日</th><th>氏名</th><th>日付</th><th>金額</th><th>内容</th><th>領収書</th><th>状態</th><th>状態変更</th></tr>' + rows + '</table>'
+    ? bulk + '<table class="lt"><tr><th><input type="checkbox" id="ksChkAll" onchange="keihiAdmCheckAll(this.checked)" title="表示中をすべて選択" style="width:18px;height:18px"></th><th>提出日</th><th>氏名</th><th>日付</th><th>金額</th><th>支払い</th><th>内容</th><th>領収書</th><th>状態</th><th>状態変更</th></tr>' + rows + '</table>'
     : '<div class="empty">' + (f.tab === 'open' ? '未対応の申請はありません' : '該当する申請はありません') + '</div>');
   keihiBulkInfo();
 }
