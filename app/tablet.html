@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <!-- バッチ31（2026-12-26 CEO指示）: 事務所に常設するタブレット専用画面（工具管理＋材料持出）。
      最初に「工具管理／材料持出」→ 操作する人（候補 or その他＝名前を入力）→ 各画面。
+     完了・記録後は同じ人のまま「続けて：工具管理／材料持出／終わる」（バッチ31.1）。
      データは増光ポータルと共通（工具マスタ・工具履歴／材料報告・材料DB）。
      LINEログインせず、工具端末キー（kogu.html と同じ・端末に保存）で認証。ポータルの他の画面へは移れない。 -->
 <html lang="ja"><head><meta charset="utf-8">
@@ -183,12 +184,15 @@ function saveKey() {
 function render() {
   if (!D) return;
   var title = MODE === 'kogu' ? '🛠 工具管理' : MODE === 'zairyo' ? '📦 材料持出' : '増光 事務所タブレット';
-  var sub = !MODE ? '使うものを選んでください' : !PERSON ? '操作する人を選んでください' :
+  var sub = !MODE ? '使うものを選んでください' : MODE === 'next' ? '続けて操作しますか？' : !PERSON ? '操作する人を選んでください' :
     MODE === 'kogu' ? '持ち出す／返す工具をタップ' : '現場 → 材料 → 記録する';
+  // 完了＝同じ人のまま「続けて操作しますか？」へ（バッチ31.1）／終わる・戻る＝最初の画面へ
+  var btn = !PERSON ? ['goHome()', '← 戻る'] : MODE === 'next' ? ['goHome()', '終わる'] : ['finish()', '完了'];
   $('top').innerHTML = '<div><h1>' + title + '</h1><div class="sub">' + sub + '</div></div>' +
     (PERSON ? '<div class="who">👤 ' + esc(whoLabel()) + '</div>' : '') +
-    (MODE ? '<button class="home"' + (PERSON ? '' : ' style="margin-left:auto"') + ' onclick="goHome()">' + (PERSON ? '完了' : '← 戻る') + '</button>' : '');
+    (MODE ? '<button class="home"' + (PERSON ? '' : ' style="margin-left:auto"') + ' onclick="' + btn[0] + '">' + btn[1] + '</button>' : '');
   if (!MODE) return renderHome();
+  if (MODE === 'next') return renderNext();
   if (!PERSON) return renderNames();
   if (MODE === 'kogu') return renderKogu();
   renderZairyo();
@@ -208,6 +212,32 @@ function setMode(m) {
   render();
   window.scrollTo(0, 0);
   if (m === 'zairyo') loadMaster();
+}
+
+/** 操作が終わったら同じ人のまま次の操作を選ぶ画面へ（バッチ31.1・2026-12-26 CEO指示）。現場は引き継ぐ */
+function finish() {
+  MODE = 'next'; CART = []; ZQ = ''; ZCAT = '★';
+  touch();
+  render();
+  window.scrollTo(0, 0);
+}
+
+function renderNext() {
+  $('view').innerHTML = '<div class="lead" style="text-align:center;margin-top:20px">👤 ' + esc(whoLabel()) + ' さん、続けて操作しますか？</div>' +
+    '<div class="menu">' +
+    '<button class="m-kogu" onclick="switchMode(\'kogu\')">🛠 工具管理<small>持出・返却</small></button>' +
+    '<button class="m-zai" onclick="switchMode(\'zairyo\')">📦 材料持出<small>事務所の材料を現場へ</small></button></div>' +
+    '<div style="text-align:center;margin-top:30px"><button class="big" style="background:#667;padding:20px 80px;font-size:24px" onclick="goHome()">終わる</button></div>';
+}
+
+/** 同じ人のまま工具管理／材料持出へ */
+function switchMode(m) {
+  MODE = m;
+  touch();
+  render();
+  window.scrollTo(0, 0);
+  if (m === 'zairyo') loadMaster();
+  if (m === 'kogu') load();
 }
 
 function goHome() {
@@ -479,7 +509,7 @@ function sendZairyo() {
     function(r) {
       sending = false;
       rememberGenba(g);
-      goHome();
+      finish();
       showBanner(label + ' さんの材料持出を記録しました［' + g + '・' + items.length + '品目］ ✓' + (r && r.dbError ? '（' + r.dbError + '）' : ''), !!(r && r.dbError));
     },
     function(e) {
