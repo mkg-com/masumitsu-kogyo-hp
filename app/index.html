@@ -3733,32 +3733,59 @@ function drawKogu(r) {
   koguBulkInfo();
 }
 
-/* 自分が持出中の工具（バッチ32・2026-12-27 CEO指示: 返却ボタンの押し忘れ防止で一覧の上に出す） */
+/* 自分が持出中の工具（バッチ32・2026-12-27 CEO指示: 返却ボタンの押し忘れ防止で一覧の上に出す）
+   バッチ32.1: チェックで選んで返却（同日CEO指示） */
+var koguMineSel = {};        // 上の枠で選んだ工具名→true（下の工具一覧の選択とは別）
+function koguMineList() {
+  return koguTools.filter(function(t) { return t.state === '持出中' && koguSameWho(t.who, koguMe); });
+}
 function koguMineHtml(r) {
   if (!r.me) return '';
-  var mine = r.tools.filter(function(t) { return t.state === '持出中' && koguSameWho(t.who, r.me); });
+  var mine = koguMineList();
+  Object.keys(koguMineSel).forEach(function(n) {
+    if (!mine.some(function(t) { return t.name === n; })) delete koguMineSel[n];
+  });
   if (!mine.length) return '';
-  var rows = mine.map(function(t) {
-    return '<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid #f0dcb8">' +
+  var rows = mine.map(function(t, i) {
+    return '<label style="display:flex;align-items:center;gap:10px;padding:7px 0;border-top:1px solid #f0dcb8;cursor:pointer">' +
+      '<input type="checkbox" style="width:22px;height:22px;flex:none;margin:0"' + (koguMineSel[t.name] ? ' checked' : '') +
+        ' onchange="koguMineCheck(' + i + ', this.checked)">' +
       '<div style="flex:1;min-width:0"><b>' + esc(t.name) + '</b>' +
         '<div style="font-size:11px;color:#8895a2">' + esc((t.genba || '現場未入力') + (t.at ? '・' + t.at : '')) + '</div></div>' +
-      '<button class="kogu-btn on-office" style="flex:none;padding:8px 14px" onclick="koguSet(\'' + esc(t.name) + '\',\'事務所\')">返却</button>' +
-      '</div>';
+      '</label>';
   }).join('');
   return '<div style="margin:8px 16px 4px;padding:10px 12px;background:#fdf3e3;border:1px solid #e0b26b;border-radius:10px">' +
-    '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">' +
+    '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap">' +
       '<b style="flex:1;color:#a05a00">⚠ あなたが持出中の工具（' + mine.length + '点）</b>' +
-      (mine.length > 1 ? '<span class="chipbtn" style="background:#e8f5e9;border-color:#8bc34a" onclick="koguMineReturnAll()">全部返却</span>' : '') +
-    '</div>' + rows + '</div>';
+      (mine.length > 1 ? '<a class="addr-link" onclick="koguMineAll()">全部選ぶ</a>' : '') +
+    '</div>' + rows +
+    '<button id="koguMineBtn" class="kogu-btn on-office" style="width:100%;margin-top:8px;padding:10px" onclick="koguMineReturn()">' +
+      koguMineBtnLabel() + '</button>' +
+    '</div>';
+}
+function koguMineBtnLabel() {
+  var n = Object.keys(koguMineSel).length;
+  return n ? '選んだ ' + n + '点を返却' : '返却する工具にチェックを入れてください';
+}
+function koguMineCheck(i, on) {
+  var t = koguMineList()[i]; if (!t) return;
+  if (on) koguMineSel[t.name] = true; else delete koguMineSel[t.name];
+  var b = document.getElementById('koguMineBtn'); if (b) b.textContent = koguMineBtnLabel();
+}
+function koguMineAll() {
+  koguMineList().forEach(function(t) { koguMineSel[t.name] = true; });
+  renderKogu();
 }
 // 名前の空白（全角含む）違いは同じ人とみなす（タブレットはLINE連携シートの名前で記録するため）
 function koguSameWho(a, b) { var n = function(s) { return String(s || '').replace(/\s/g, ''); }; return !!n(b) && n(a) === n(b); }
-function koguMineReturnAll() {
+function koguMineReturn() {
+  if (!Object.keys(koguMineSel).length) { toast('返却する工具にチェックを入れてください'); return; }
   var prev = koguChecked;
   koguChecked = {};
-  koguTools.forEach(function(t) { if (t.state === '持出中' && koguSameWho(t.who, koguMe)) koguChecked[t.name] = true; });
-  koguBulk('事務所');
-  if (document.getElementById('busy').style.display !== 'block') koguChecked = prev; // 確認でキャンセル→元の選択に戻す
+  koguMineList().forEach(function(t) { if (koguMineSel[t.name]) koguChecked[t.name] = true; });
+  koguBulk('事務所');  // 確認ダイアログ→api_setKoguBulk（成功で一覧を再取得）
+  if (document.getElementById('busy').style.display !== 'block') koguChecked = prev; // キャンセル→下の選択を元に戻す
+  else koguMineSel = {};
 }
 
 /* ---- まとめて持出／返却（バッチ28・2026-12-15 CEO指示） ---- */
