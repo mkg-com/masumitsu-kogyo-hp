@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<!-- バッチ31（2026-12-26 CEO指示）: 事務所に常設するタブレット専用画面（工具管理＋材料持出）。
+     最初に「工具管理／材料持出」→ 操作する人（候補 or その他＝名前を入力）→ 各画面。
+     データは増光ポータルと共通（工具マスタ・工具履歴／材料報告・材料DB）。
+     LINEログインせず、工具端末キー（kogu.html と同じ・端末に保存）で認証。ポータルの他の画面へは移れない。 -->
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0f2b52">
+<title>増光 事務所タブレット</title>
+<link rel="icon" type="image/png" href="icon-192.png">
+<style>
+* { margin:0; padding:0; box-sizing:border-box; font-family:"Noto Sans JP","Yu Gothic","Hiragino Sans","Meiryo",sans-serif; -webkit-tap-highlight-color:transparent; }
+body { background:#f4f5f7; min-height:100vh; user-select:none; -webkit-user-select:none; }
+input { user-select:text; -webkit-user-select:text; }
+.top { background:#0f2b52; color:#fff; padding:14px 20px; display:flex; align-items:center; gap:14px; position:sticky; top:0; z-index:10; }
+.top h1 { font-size:22px; }
+.top .sub { font-size:14px; color:#cfe2fa; }
+.top .who { margin-left:auto; font-size:20px; font-weight:bold; }
+.top .home { background:#fff; color:#0f2b52; border:none; border-radius:12px; padding:14px 22px; font-size:19px; font-weight:bold; }
+.wrap { padding:16px 20px 120px; }
+.lead { font-size:22px; font-weight:bold; color:#0f2b52; margin:6px 0 16px; }
+.menu { display:grid; grid-template-columns:1fr 1fr; gap:24px; margin-top:30px; }
+.menu button { border:none; border-radius:20px; padding:60px 10px; font-size:34px; font-weight:bold; color:#fff; box-shadow:0 4px 14px rgba(0,0,0,.2); }
+.menu button small { display:block; font-size:17px; font-weight:normal; margin-top:12px; opacity:.9; }
+.menu .m-kogu { background:#1565c0; }
+.menu .m-zai { background:#2e7d32; }
+.menu button:active { filter:brightness(.85); }
+.names { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:12px; }
+.name-btn { background:#fff; border:2px solid #1565c0; color:#1565c0; border-radius:14px; padding:20px 16px; font-size:22px; font-weight:bold; text-align:left; }
+.name-btn:active { background:#e3eefb; }
+.name-btn .cnt { display:block; font-size:14px; font-weight:normal; color:#8895a2; margin-top:4px; min-height:18px; }
+.name-btn.other { border-style:dashed; color:#555; border-color:#888; }
+.other-box { margin-top:18px; background:#fff; border:2px dashed #888; border-radius:14px; padding:16px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+.other-box input { flex:1; min-width:240px; font-size:22px; padding:12px; border:2px solid #c5d0db; border-radius:10px; }
+.big { border:none; border-radius:12px; padding:16px 30px; font-size:20px; font-weight:bold; color:#fff; background:#1565c0; }
+.big.green { background:#2e7d32; }
+.big:disabled { opacity:.5; }
+.summary { margin-top:22px; font-size:15px; color:#667; }
+.sec { font-size:18px; font-weight:bold; color:#0f2b52; margin:24px 0 10px; }
+.genba-row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; background:#fff; border-radius:12px; padding:14px; }
+#genba { flex:1; min-width:260px; font-size:20px; padding:12px; border:2px solid #c5d0db; border-radius:10px; }
+#genba.need { border-color:#c0392b; background:#fff4f2; }
+.chips { display:flex; gap:8px; flex-wrap:wrap; width:100%; }
+.chip { background:#eef3f9; border:1px solid #c5d0db; border-radius:20px; padding:10px 16px; font-size:16px; color:#0f2b52; }
+.chip.on { background:#0f2b52; color:#fff; border-color:#0f2b52; }
+.grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:12px; }
+.card { background:#fff; border-radius:14px; padding:14px 12px; box-shadow:0 1px 3px rgba(0,0,0,.12); display:flex; flex-direction:column; gap:8px; }
+.card.out { background:#fdf8ef; }
+.card.busy { opacity:.5; }
+.card .nm { font-size:19px; font-weight:bold; color:#1565c0; }
+.card .meta { font-size:13px; color:#8895a2; min-height:18px; }
+.act { border:none; border-radius:10px; padding:16px 6px; font-size:19px; font-weight:bold; color:#fff; }
+.act.take { background:#e8a33d; }
+.act.back { background:#2e7d32; }
+/* 材料持出 */
+#zq { width:100%; font-size:20px; padding:12px; border:2px solid #c5d0db; border-radius:10px; margin-bottom:10px; }
+.zlist { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:10px; margin-top:12px; }
+.zitem { background:#fff; border:2px solid #c5d0db; border-radius:12px; padding:12px; text-align:left; font-size:17px; font-weight:bold; color:#0f2b52; }
+.zitem small { display:block; font-size:13px; font-weight:normal; color:#8895a2; margin-top:3px; }
+.zitem.in { border-color:#2e7d32; background:#eef7ef; }
+.zitem.manual { border-style:dashed; color:#555; }
+.cart { background:#fff; border-radius:12px; padding:6px 14px; }
+.crow { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid #eee; flex-wrap:wrap; }
+.crow:last-child { border-bottom:none; }
+.crow .cn { flex:1; min-width:200px; font-size:18px; font-weight:bold; color:#0f2b52; }
+.crow .cn input { width:100%; font-size:18px; padding:8px; border:2px solid #c5d0db; border-radius:8px; }
+.crow .qb { width:52px; height:52px; border-radius:10px; border:none; background:#eef3f9; font-size:26px; font-weight:bold; color:#0f2b52; }
+.crow .qi { width:90px; font-size:22px; padding:10px; text-align:center; border:2px solid #c5d0db; border-radius:10px; }
+.crow .ui { width:70px; font-size:18px; padding:10px; border:2px solid #c5d0db; border-radius:10px; }
+.crow .ul { width:50px; font-size:17px; color:#555; }
+.crow .del { border:none; background:none; font-size:26px; color:#c0392b; padding:6px 10px; }
+.empty { padding:30px; text-align:center; color:#667; font-size:18px; }
+#zmemo { width:100%; font-size:19px; padding:12px; border:2px solid #c5d0db; border-radius:10px; }
+.send-bar { margin-top:24px; text-align:center; }
+.banner { position:fixed; left:0; right:0; bottom:0; background:#0f2b52; color:#fff; padding:16px 20px; display:none; align-items:center; gap:16px; z-index:20; font-size:20px; box-shadow:0 -2px 10px rgba(0,0,0,.25); }
+.banner.err { background:#c0392b; }
+.banner .msg { flex:1; font-weight:bold; }
+.banner button { background:#fff; color:#c0392b; border:none; border-radius:10px; padding:12px 20px; font-size:17px; font-weight:bold; }
+</style></head>
+<body>
+<div class="top" id="top"></div>
+<div class="wrap" id="view"><div class="empty">読み込み中...</div></div>
+<div class="banner" id="banner"><div class="msg" id="bannerMsg"></div><button id="bannerUndo" style="display:none">↩ 取消</button></div>
+
+<script>
+var GAS_EXEC = 'https://script.google.com/macros/s/AKfycbzFwwNdEKECKH1cKyDy6-JBCwmulqsdHufYrm01bDJsk3aKoWLGW_8Bed2WCmlQCtS6/exec'; // index.htmlと同じJSON API
+var IDLE_SEC = 90;          // 触らずにこの秒数たつと最初の画面に戻る
+var KEY = '';               // 工具端末キー（kogu.html と共通・端末に保存）
+var D = null;               // api_koguKioskGet の応答（工具・名前の候補・現場の候補）
+var MODE = '';              // '' 最初の画面 | 'kogu' 工具管理 | 'zairyo' 材料持出
+var PERSON = '';            // 選んだ名前（その他のときは入力した名前）
+var OTHER = false;          // 「その他」で名前を入力したか
+var ASK_OTHER = false;      // 名前選択画面で「その他」の入力欄を開いているか
+var GENBA = '';             // 持出先の現場（人を選ぶごとに空にする）
+var busyTool = {};          // 送信中の工具（二重タップ防止）
+var ZM = null;              // 材料名鑑 [code, cat, child, name, model, maker, unit, url, score]（null=未取得・'loading'・'none'）
+var ZM_AT = 0;              // 材料名鑑を取った時刻（30分で取り直す）
+var ZCAT = '★';            // 材料の絞り込み（★=よく使う）
+var ZQ = '';                // 材料の検索語
+var CART = [];              // 持ち出す材料 [{code, hinmoku, qty, unit, sub, manual}]
+var sending = false;
+var idleTm = null, bannerTm = null;
+var Z_CATS = ['ケーブル', 'ラック', 'ダクター材料', '吊り金具', '端子', '電線管・プラントチューブ', '消耗材', '工具消耗材', '電気機器', 'その他'];
+
+(function initKey() {
+  var qs = new URLSearchParams(location.search);
+  try {
+    if (qs.get('kk')) localStorage.setItem('koguKioskKey', qs.get('kk'));
+    KEY = localStorage.getItem('koguKioskKey') || '';
+  } catch (e) { KEY = qs.get('kk') || ''; }
+  // 画面のURL欄にキーを残さない
+  if (qs.get('kk') && history.replaceState) history.replaceState(null, '', location.pathname);
+})();
+
+function gasCall(fn, args, onOk, onErr) {
+  fetch(GAS_EXEC, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify({ fn: fn, args: args || [] }),
+  }).then(function(res) {
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return res.json();
+  }).then(function(j) {
+    if (!j || j.ok !== true) throw new Error((j && j.error) || '不明なエラー');
+    setTimeout(function() { onOk && onOk(j.result); }, 0);
+  }).catch(function(e) {
+    var err = (e && e.message) ? e : new Error('通信に失敗しました');
+    setTimeout(function() { onErr && onErr(err); }, 0);
+  });
+}
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; });
+}
+function jsArg(s) { return esc(JSON.stringify(String(s))); }
+function $(id) { return document.getElementById(id); }
+
+/** 記録上の名前（その他はサーバと同じく括弧を除いて「（その他）」を付ける） */
+function whoLabel() {
+  return OTHER ? PERSON.replace(/[（）()]/g, '').trim().slice(0, 20) + '（その他）' : PERSON;
+}
+
+function load(cb) {
+  if (!KEY) { keyForm(''); return; }
+  gasCall('api_koguKioskGet', [KEY],
+    function(r) {
+      D = r;
+      // 入力中は描き直さない（キーボードが閉じるため）。データは更新済みなので次の操作で反映される
+      var a = document.activeElement;
+      if (a && a.tagName === 'INPUT') return;
+      cb ? cb() : render();
+    },
+    function(e) {
+      // キー違い・未設定はキー入力欄を出す（通信エラーは再読込ボタン）
+      if (/工具端末/.test(e.message)) { keyForm(e.message); return; }
+      $('view').innerHTML = '<div class="empty">読み込めませんでした: ' + esc(e.message) +
+        '<br><br><button class="big" onclick="load()">もう一度読み込む</button></div>';
+    });
+}
+
+/** 工具端末キーの入力欄（初回設定・キー変更時。キーはGASの setupKoguKiosk で発行） */
+function keyForm(msg) {
+  $('top').innerHTML = '<div><h1>増光 事務所タブレット</h1></div>';
+  $('view').innerHTML = '<div class="empty">' +
+    (msg ? '<div style="color:#c0392b;margin-bottom:14px">' + esc(msg) + '</div>' : '') +
+    'この端末を事務所タブレットにするには、管理者から聞いた<b>工具端末キー</b>を入力してください。<br><br>' +
+    '<input id="keyIn" maxlength="80" placeholder="KK-XXXXXXXXXXXX" autocapitalize="characters" autocomplete="off" ' +
+    'style="font-size:24px;padding:12px;width:360px;max-width:90%;border:2px solid #1565c0;border-radius:10px;text-align:center"><br><br>' +
+    '<button class="big" onclick="saveKey()">登録する</button></div>';
+}
+function saveKey() {
+  var v = String($('keyIn').value || '').replace(/\s/g, '').toUpperCase();
+  if (!v) return;
+  KEY = v;
+  try { localStorage.setItem('koguKioskKey', KEY); } catch (e) { /* 保存不可の端末は開くたびに入力 */ }
+  $('view').innerHTML = '<div class="empty">確認中...</div>';
+  load();
+}
+
+/* ---------------- 画面の切り替え ---------------- */
+
+function render() {
+  if (!D) return;
+  var title = MODE === 'kogu' ? '🛠 工具管理' : MODE === 'zairyo' ? '📦 材料持出' : '増光 事務所タブレット';
+  var sub = !MODE ? '使うものを選んでください' : !PERSON ? '操作する人を選んでください' :
+    MODE === 'kogu' ? '持ち出す／返す工具をタップ' : '現場 → 材料 → 記録する';
+  $('top').innerHTML = '<div><h1>' + title + '</h1><div class="sub">' + sub + '</div></div>' +
+    (PERSON ? '<div class="who">👤 ' + esc(whoLabel()) + '</div>' : '') +
+    (MODE ? '<button class="home"' + (PERSON ? '' : ' style="margin-left:auto"') + ' onclick="goHome()">' + (PERSON ? '完了' : '← 戻る') + '</button>' : '');
+  if (!MODE) return renderHome();
+  if (!PERSON) return renderNames();
+  if (MODE === 'kogu') return renderKogu();
+  renderZairyo();
+}
+
+function renderHome() {
+  var outs = D.tools.filter(function(t) { return t.state === '持出中'; }).length;
+  $('view').innerHTML = '<div class="menu">' +
+    '<button class="m-kogu" onclick="setMode(\'kogu\')">🛠 工具管理<small>持出・返却</small></button>' +
+    '<button class="m-zai" onclick="setMode(\'zairyo\')">📦 材料持出<small>事務所の材料を現場へ</small></button></div>' +
+    '<div class="summary" style="text-align:center;margin-top:30px">工具 いま持出中: ' + outs + '点 ／ 事務所: ' + (D.tools.length - outs) + '点</div>';
+}
+
+function setMode(m) {
+  MODE = m; PERSON = ''; OTHER = false; ASK_OTHER = false;
+  touch();
+  render();
+  window.scrollTo(0, 0);
+  if (m === 'zairyo') loadMaster();
+}
+
+function goHome() {
+  MODE = ''; PERSON = ''; OTHER = false; ASK_OTHER = false; GENBA = '';
+  CART = []; ZQ = ''; ZCAT = '★';
+  clearTimeout(idleTm);
+  render();
+  window.scrollTo(0, 0);
+}
+
+function touch() {
+  clearTimeout(idleTm);
+  if (MODE) idleTm = setTimeout(function() { hideBanner(); goHome(); }, IDLE_SEC * 1000);
+}
+document.addEventListener('pointerdown', touch, true);
+document.addEventListener('keydown', touch, true);
+
+/* ---------------- 操作する人を選ぶ ---------------- */
+
+function renderNames() {
+  var outs = D.tools.filter(function(t) { return t.state === '持出中'; });
+  var html = '<div class="lead">👤 操作する人を選んでください</div><div class="names">' + D.names.map(function(n) {
+    var cnt = outs.filter(function(t) { return t.who === n; }).length;
+    return '<button class="name-btn" onclick="pickPerson(' + jsArg(n) + ', false)">' + esc(n) +
+      '<span class="cnt">' + (MODE === 'kogu' && cnt ? '工具 持出中 ' + cnt + '点' : '') + '</span></button>';
+  }).join('') +
+    '<button class="name-btn other" onclick="askOther()">✏️ その他<span class="cnt">名前を入力する</span></button></div>';
+  if (ASK_OTHER) {
+    html += '<div class="other-box"><input id="otherName" maxlength="20" placeholder="名前を入力（例: 山田）" autocomplete="off" ' +
+      'onkeydown="if(event.key===\'Enter\')okOther()"><button class="big" onclick="okOther()">決定</button></div>';
+  }
+  $('view').innerHTML = html;
+  if (ASK_OTHER) { var i = $('otherName'); i.focus(); i.scrollIntoView({ block: 'center' }); }
+}
+
+function askOther() { ASK_OTHER = true; renderNames(); }
+function okOther() {
+  var v = String($('otherName').value || '').replace(/[（）()]/g, '').trim();
+  if (!v) { showBanner('名前を入力してください', true); return; }
+  pickPerson(v, true);
+}
+
+function pickPerson(n, other) {
+  PERSON = n; OTHER = !!other; ASK_OTHER = false; GENBA = ''; CART = []; ZQ = ''; ZCAT = '★';
+  touch();
+  render();
+  window.scrollTo(0, 0);
+  if (MODE === 'kogu') load(); // 最新の状態を取り直して表示
+}
+
+/* ---------------- 現場（工具・材料で共通） ---------------- */
+
+function genbaHtml(label) {
+  var recent = recentGenba();
+  return '<div class="sec">📍 ' + label + '</div>' +
+    '<div class="genba-row"><input id="genba" list="genbaDl" maxlength="40" placeholder="現場を選ぶか入力" value="' + esc(GENBA) + '" oninput="setGenba(this.value)">' +
+    '<datalist id="genbaDl">' + ((D && D.genba) || []).map(function(g) { return '<option value="' + esc(g) + '">'; }).join('') + '</datalist>' +
+    (recent.length ? '<div class="chips">' + recent.map(function(g) {
+      return '<button class="chip" onclick="setGenba(' + jsArg(g) + ', true)">' + esc(g) + '</button>';
+    }).join('') + '</div>' : '') + '</div>';
+}
+
+function setGenba(v, redraw) {
+  GENBA = String(v || '').trim();
+  var inp = $('genba');
+  if (inp) { inp.classList.remove('need'); if (redraw) inp.value = GENBA; }
+}
+
+function needGenba() {
+  var inp = $('genba');
+  if (inp) { inp.classList.add('need'); inp.scrollIntoView({ block: 'center' }); }
+  showBanner('先に「現場」を選んでください', true);
+}
+
+function recentGenba() {
+  try { return JSON.parse(localStorage.getItem('koguKioskRecent') || '[]'); } catch (e) { return []; }
+}
+function rememberGenba(g) {
+  var list = recentGenba().filter(function(x) { return x !== g; });
+  list.unshift(g);
+  try { localStorage.setItem('koguKioskRecent', JSON.stringify(list.slice(0, 6))); } catch (e) { /* 保存不可は無視 */ }
+}
+
+/* ---------------- 工具管理 ---------------- */
+
+function renderKogu() {
+  var me = whoLabel();
+  var outs = D.tools.filter(function(t) { return t.state === '持出中'; });
+  var mine = outs.filter(function(t) { return t.who === me; });
+  var others = D.tools.filter(function(t) { return t.who !== me || t.state !== '持出中'; });
+  var html = '';
+  if (mine.length) {
+    html += '<div class="sec">↩ あなたが持出中（返すときはタップ）</div><div class="grid">' + mine.map(card).join('') + '</div>';
+  }
+  html += genbaHtml('持出先の現場（持ち出す前に選ぶ）');
+  html += '<div class="sec">🛠 管理工具（オレンジ＝持ち出す／緑＝返す）</div><div class="grid">' + others.map(card).join('') + '</div>' +
+    '<div class="summary">いま持出中: ' + outs.length + '点 ／ 事務所: ' + (D.tools.length - outs.length) + '点</div>';
+  $('view').innerHTML = html;
+}
+
+function card(t) {
+  var out = t.state === '持出中';
+  var meta = out ? '持出中: ' + esc(t.who) + (t.genba ? '［' + esc(t.genba) + '］' : '') : '事務所にあります';
+  return '<div class="card' + (out ? ' out' : '') + (busyTool[t.name] ? ' busy' : '') + '">' +
+    '<div class="nm">' + esc(t.name) + '</div><div class="meta">' + meta + '</div>' +
+    '<button class="act ' + (out ? 'back' : 'take') + '" onclick="tap(' + jsArg(t.name) + ')">' + (out ? '返す' : '持ち出す') + '</button></div>';
+}
+
+function tap(name) {
+  if (!PERSON || busyTool[name]) return;
+  var t = D.tools.filter(function(x) { return x.name === name; })[0];
+  if (!t) return;
+  var state = t.state === '持出中' ? '事務所' : '持出中';
+  var g = state === '持出中' ? GENBA : '';
+  if (state === '持出中' && !g) { needGenba(); return; }
+  var person = PERSON, other = OTHER, label = whoLabel();
+  busyTool[name] = true; renderKogu();
+  gasCall('api_koguKioskSet', [KEY, person, name, state, g, other],
+    function(r) {
+      delete busyTool[name];
+      if (g) rememberGenba(g);
+      showBanner(label + ' さんが「' + name + '」を' + (state === '持出中' ? '持ち出しました［' + g + '］' : '返しました') + ' ✓',
+        false, r && r.unchanged ? null : function() { undo(person, other, name); });
+      load();
+    },
+    function(e) { delete busyTool[name]; showBanner('記録できませんでした: ' + e.message, true); load(); });
+}
+
+function undo(person, other, name) {
+  gasCall('api_koguKioskUndo', [KEY, person, name, other],
+    function() { showBanner('「' + name + '」の操作を取り消しました', false); load(); },
+    function(e) { showBanner(e.message, true); load(); });
+}
+
+/* ---------------- 材料持出 ---------------- */
+
+function loadMaster() {
+  if (Array.isArray(ZM) && Date.now() - ZM_AT < 30 * 60 * 1000) return;
+  if (ZM === 'loading') return;
+  ZM = 'loading';
+  gasCall('api_kioskZairyoGet', [KEY],
+    function(r) {
+      ZM = (r && r.items && r.items.length) ? r.items : 'none';
+      ZM_AT = Date.now();
+      if (r && r.genba && r.genba.length && D) D.genba = r.genba;
+      if (MODE === 'zairyo' && PERSON) renderZList();
+    },
+    function(e) { ZM = 'none'; if (MODE === 'zairyo' && PERSON) renderZList(); });
+}
+
+function renderZairyo() {
+  $('view').innerHTML = genbaHtml('持ち出す現場') +
+    '<div class="sec">📦 材料を選ぶ（タップで下に追加）</div>' +
+    '<input id="zq" placeholder="🔍 型番・品名で探す（例: SR50、CV 2sq）" autocomplete="off" value="' + esc(ZQ) + '" oninput="ZQ=this.value;renderZList()">' +
+    '<div class="chips">' + ['★'].concat(Z_CATS).map(function(c) {
+      return '<button class="chip' + (ZCAT === c ? ' on' : '') + '" onclick="setZCat(' + jsArg(c) + ')">' + (c === '★' ? '★ よく使う' : esc(c)) + '</button>';
+    }).join('') + '</div>' +
+    '<div id="zlist"></div>' +
+    '<div class="sec">✅ 持ち出す材料</div><div class="cart" id="zcart"></div>' +
+    '<div class="sec">📝 メモ（なくてもOK）</div><input id="zmemo" maxlength="60" placeholder="メモ">' +
+    '<div class="send-bar"><button class="big green" id="zsend" onclick="sendZairyo()" style="font-size:24px;padding:20px 60px">記録する</button></div>';
+  renderZList();
+  renderCart();
+}
+
+function setZCat(c) {
+  ZCAT = c; ZQ = '';
+  var q = $('zq'); if (q) q.value = '';
+  document.querySelectorAll('.chips .chip').forEach(function(b) { b.classList.toggle('on', b.textContent === (c === '★' ? '★ よく使う' : c)); });
+  renderZList();
+}
+
+function zNorm(t) {
+  t = String(t || '');
+  try { t = t.normalize('NFKC'); } catch (e) { /* 古い端末はそのまま */ }
+  return t.toLowerCase().replace(/\s+/g, '');
+}
+
+/** 材料の候補（検索語があれば全カテゴリから・無ければ選んだカテゴリ）。よく使う順・最大40件 */
+function renderZList() {
+  var box = $('zlist');
+  if (!box) return;
+  if (ZM === 'loading' || ZM === null) { box.innerHTML = '<div class="empty">材料一覧を読み込み中...</div>'; return; }
+  var manualBtn = '<button class="zitem manual" onclick="addManual()">✏️ 一覧に無い材料を入力<small>品名・数量を手で入れる</small></button>';
+  if (ZM === 'none') { box.innerHTML = '<div class="zlist">' + manualBtn + '</div>'; return; }
+  var words = String(ZQ || '').split(/[\s　]+/).map(zNorm).filter(Boolean);
+  var hits = ZM.filter(function(m) {
+    if (words.length) {
+      var hay = zNorm(m[3] + m[4] + m[5] + m[2]);
+      return words.every(function(w) { return hay.indexOf(w) >= 0; });
+    }
+    return ZCAT === '★' ? Number(m[8]) > 0 : m[1] === ZCAT;
+  });
+  hits.sort(function(x, y) { return (Number(y[8]) || 0) - (Number(x[8]) || 0); });
+  var more = hits.length - 40;
+  box.innerHTML = '<div class="zlist">' + hits.slice(0, 40).map(function(m) {
+    var inCart = CART.some(function(c) { return c.code === m[0]; });
+    return '<button class="zitem' + (inCart ? ' in' : '') + '" onclick="addItem(' + jsArg(m[0]) + ')">' +
+      esc(m[3] + (m[4] ? ' ' + m[4] : '')) + '<small>' + esc((m[2] || m[1]) + (m[5] ? '・' + m[5] : '')) + (inCart ? '　✓追加済み' : '') + '</small></button>';
+  }).join('') + manualBtn + '</div>' +
+    (more > 0 ? '<div class="summary">ほか' + more + '件（検索で絞り込めます）</div>' : '') +
+    (!hits.length ? '<div class="summary">見つかりません。別の言葉で探すか「一覧に無い材料を入力」を使ってください</div>' : '');
+}
+
+function addItem(code) {
+  var m = ZM.filter(function(x) { return x[0] === code; })[0];
+  if (!m) return;
+  var c = CART.filter(function(x) { return x.code === code; })[0];
+  if (c) { c.qty = String((Number(c.qty) || 0) + 1); }
+  else CART.push({ code: code, hinmoku: m[3] + (m[4] ? ' ' + m[4] : ''), qty: '1', unit: m[6] || '', sub: m[5] || '', manual: false });
+  renderCart();
+  renderZList();
+  showBanner('「' + m[3] + (m[4] ? ' ' + m[4] : '') + '」を追加しました（数量は下で変えられます）', false);
+}
+
+function addManual() {
+  CART.push({ code: '', hinmoku: '', qty: '1', unit: '', sub: '', manual: true });
+  renderCart();
+  var ins = document.querySelectorAll('#zcart .cn input');
+  if (ins.length) { ins[ins.length - 1].focus(); ins[ins.length - 1].scrollIntoView({ block: 'center' }); }
+}
+
+function renderCart() {
+  var box = $('zcart');
+  if (!box) return;
+  $('zsend').textContent = CART.length ? '記録する（' + CART.length + '品目）' : '記録する';
+  if (!CART.length) { box.innerHTML = '<div class="empty" style="padding:16px">まだありません。上の一覧から材料をタップしてください</div>'; return; }
+  box.innerHTML = CART.map(function(c, i) {
+    return '<div class="crow">' +
+      '<div class="cn">' + (c.manual
+        ? '<input placeholder="品名・型番を入力" maxlength="60" value="' + esc(c.hinmoku) + '" oninput="CART[' + i + '].hinmoku=this.value">'
+        : esc(c.hinmoku) + (c.sub ? '<div style="font-size:13px;font-weight:normal;color:#8895a2">' + esc(c.sub) + '</div>' : '')) + '</div>' +
+      '<button class="qb" onclick="stepQty(' + i + ',-1)">−</button>' +
+      '<input class="qi" inputmode="decimal" maxlength="10" value="' + esc(c.qty) + '" oninput="CART[' + i + '].qty=this.value">' +
+      '<button class="qb" onclick="stepQty(' + i + ',1)">＋</button>' +
+      (c.manual
+        ? '<input class="ui" placeholder="単位" maxlength="10" value="' + esc(c.unit) + '" oninput="CART[' + i + '].unit=this.value">'
+        : '<span class="ul">' + esc(c.unit) + '</span>') +
+      '<button class="del" onclick="delItem(' + i + ')" title="消す">✕</button></div>';
+  }).join('');
+}
+
+function stepQty(i, d) {
+  var c = CART[i];
+  if (!c) return;
+  var n = Number(c.qty);
+  if (isNaN(n)) n = 0;
+  n = Math.max(0, n + d);
+  c.qty = String(n);
+  renderCart();
+}
+
+function delItem(i) { CART.splice(i, 1); renderCart(); renderZList(); }
+
+function sendZairyo() {
+  if (sending) return;
+  if (!GENBA) { needGenba(); return; }
+  var items = CART.map(function(c) {
+    return { code: c.code, hinmoku: String(c.hinmoku || '').trim(), qty: String(c.qty || '').trim(), unit: String(c.unit || '').trim() };
+  }).filter(function(c) { return c.hinmoku; });
+  if (!items.length) { showBanner('持ち出す材料を選んでください', true); return; }
+  var zero = items.filter(function(c) { return !(Number(c.qty) > 0); });
+  if (zero.length) { showBanner('数量が0か空の材料があります: ' + zero.map(function(c) { return c.hinmoku; }).join('、'), true); return; }
+  var memo = String(($('zmemo') || {}).value || '').trim();
+  var label = whoLabel(), g = GENBA;
+  sending = true;
+  var btn = $('zsend'); btn.disabled = true; btn.textContent = '記録中...';
+  gasCall('api_kioskZairyoAdd', [KEY, PERSON, OTHER, g, items, memo],
+    function(r) {
+      sending = false;
+      rememberGenba(g);
+      goHome();
+      showBanner(label + ' さんの材料持出を記録しました［' + g + '・' + items.length + '品目］ ✓' + (r && r.dbError ? '（' + r.dbError + '）' : ''), !!(r && r.dbError));
+    },
+    function(e) {
+      sending = false;
+      btn.disabled = false; renderCart();
+      showBanner('記録できませんでした: ' + e.message, true);
+    });
+}
+
+/* ---------------- 共通 ---------------- */
+
+function showBanner(msg, isErr, onUndo) {
+  var b = $('banner');
+  $('bannerMsg').textContent = msg;
+  b.className = 'banner' + (isErr ? ' err' : '');
+  b.style.display = 'flex';
+  var u = $('bannerUndo');
+  u.style.display = onUndo ? '' : 'none';
+  u.onclick = onUndo ? function() { u.style.display = 'none'; onUndo(); } : null;
+  clearTimeout(bannerTm);
+  bannerTm = setTimeout(hideBanner, onUndo ? 15000 : isErr ? 8000 : 5000);
+}
+function hideBanner() { $('banner').style.display = 'none'; }
+
+// 最初の画面の間は5分ごとに最新の状態へ（他の端末・ポータルでの操作を反映）
+setInterval(function() { if (!MODE) load(); }, 5 * 60 * 1000);
+// 画面を消さない（対応ブラウザのみ）
+function keepAwake() { try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(function() {}); } catch (e) { /* 非対応は無視 */ } }
+document.addEventListener('visibilitychange', function() { if (document.visibilityState === 'visible') keepAwake(); });
+keepAwake();
+load();
+</script>
+</body></html>
