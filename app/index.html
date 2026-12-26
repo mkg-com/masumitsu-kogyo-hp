@@ -3622,6 +3622,7 @@ var koguYm = '';             // 月別表示の対象月 'yyyy-MM'（空=今月�
 var koguGenbaList = null;    // 現場の候補（スケジュールの取引先タイトル・材料報告と同じ）
 var koguChecked = {};        // バッチ28: まとめて持出/返却の選択（工具名→true）
 var koguTools = [];          // 直近に描画した工具一覧（選択の持出中/事務所の内訳用）
+var koguMe = '';             // バッチ32: ログイン中の本人名（api_getKoguのme・自分の持出中を上に出す）
 
 function renderKogu() {
   var el = document.getElementById('view');
@@ -3677,6 +3678,7 @@ function drawKogu(r) {
   if (koguSub === 'month') { el.innerHTML = subHtml + '<div id="koguMonth"><div class="empty">読み込み中...</div></div>'; icons(); koguLoadMonth(); return; }
 
   koguTools = r.tools;
+  koguMe = r.me || '';
   // 一覧から消えた工具の選択は外す
   Object.keys(koguChecked).forEach(function(n) {
     if (!r.tools.some(function(t) { return t.name === n; })) delete koguChecked[n];
@@ -3715,7 +3717,7 @@ function drawKogu(r) {
         ' value="' + esc(koguGenba) + '" oninput="koguSetGenba(this.value)" style="width:300px;max-width:100%">' +
       '<datalist id="koguGenbaDl">' + koguGenbaOpts() + '</datalist>' +
     '</div>';
-  el.innerHTML = subHtml + bar + genbaHtml +
+  el.innerHTML = subHtml + bar + koguMineHtml(r) + genbaHtml +
     '<div class="kogu-grid">' + cards + '</div>' +
     '<div class="kogu-bulk" id="koguBulk" style="display:none">' +
       '<span id="koguBulkInfo" style="font-size:13px;color:#334"></span>' +
@@ -3729,6 +3731,34 @@ function drawKogu(r) {
       : '');
   icons();
   koguBulkInfo();
+}
+
+/* 自分が持出中の工具（バッチ32・2026-12-27 CEO指示: 返却ボタンの押し忘れ防止で一覧の上に出す） */
+function koguMineHtml(r) {
+  if (!r.me) return '';
+  var mine = r.tools.filter(function(t) { return t.state === '持出中' && koguSameWho(t.who, r.me); });
+  if (!mine.length) return '';
+  var rows = mine.map(function(t) {
+    return '<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid #f0dcb8">' +
+      '<div style="flex:1;min-width:0"><b>' + esc(t.name) + '</b>' +
+        '<div style="font-size:11px;color:#8895a2">' + esc((t.genba || '現場未入力') + (t.at ? '・' + t.at : '')) + '</div></div>' +
+      '<button class="kogu-btn on-office" style="flex:none;padding:8px 14px" onclick="koguSet(\'' + esc(t.name) + '\',\'事務所\')">返却</button>' +
+      '</div>';
+  }).join('');
+  return '<div style="margin:8px 16px 4px;padding:10px 12px;background:#fdf3e3;border:1px solid #e0b26b;border-radius:10px">' +
+    '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">' +
+      '<b style="flex:1;color:#a05a00">⚠ あなたが持出中の工具（' + mine.length + '点）</b>' +
+      (mine.length > 1 ? '<span class="chipbtn" style="background:#e8f5e9;border-color:#8bc34a" onclick="koguMineReturnAll()">全部返却</span>' : '') +
+    '</div>' + rows + '</div>';
+}
+// 名前の空白（全角含む）違いは同じ人とみなす（タブレットはLINE連携シートの名前で記録するため）
+function koguSameWho(a, b) { var n = function(s) { return String(s || '').replace(/\s/g, ''); }; return !!n(b) && n(a) === n(b); }
+function koguMineReturnAll() {
+  var prev = koguChecked;
+  koguChecked = {};
+  koguTools.forEach(function(t) { if (t.state === '持出中' && koguSameWho(t.who, koguMe)) koguChecked[t.name] = true; });
+  koguBulk('事務所');
+  if (document.getElementById('busy').style.display !== 'block') koguChecked = prev; // 確認でキャンセル→元の選択に戻す
 }
 
 /* ---- まとめて持出／返却（バッチ28・2026-12-15 CEO指示） ---- */
