@@ -3,6 +3,8 @@
      工具の持出・返却だけができる。LINEログインせず、工具端末キー（?kk=・初回に端末へ保存）で認証。
      ポータルの他の画面へは移れない（リンク・メニューなし／キーでは工具以外のAPIが拒否される）。 -->
 <html lang="ja"><head><meta charset="utf-8">
+<!-- バッチ31.2（2026-12-26 CEO指示）: 事務所タブレットは tablet.html（工具管理＋材料持出）に一本化。旧URLから自動で移る（?kk= も引き継ぐ） -->
+<script>location.replace('tablet.html' + location.search);</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0f2b52">
