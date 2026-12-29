@@ -821,21 +821,27 @@ function renderLineLinkView(data) {
           ? '<span style="font-size:11px;color:#8895a2">使用済み</span>'
           : '<span style="font-size:11px;color:#2e7d32;font-weight:bold">未使用</span>')
       : '<span style="font-size:11px;color:#8895a2">—</span>';
-    return '<tr>' +
+    // 公式LINEの友だち登録（バッチ35・旧GASでは oa が来ないので「—」）
+    var oaCell = r.oa === '友だち' ? '<span style="color:#2e7d32;font-weight:bold">✓ 友だち</span>'
+      : r.oa === 'ブロック' ? '<span style="color:#c0392b;font-weight:bold">ブロック</span>'
+      : '<span style="font-size:11px;color:#8895a2">未登録</span>';
+    return '<tr' + (r.oaOnly ? ' style="background:#f7f7f7"' : '') + '>' +
       '<td>' + esc(r.displayName || '（表示名なし）') + '</td>' +
       '<td><b>' + esc(r.name) + '</b></td>' +
       '<td>' + esc(r.level) + (r.company ? '（' + esc(r.company) + '）' : '') + '</td>' +
       '<td style="white-space:nowrap">' + codeCell + '</td>' +
       '<td>' + esc(r.status) + '</td>' +
+      '<td style="white-space:nowrap">' + oaCell + '</td>' +
       '<td>' + esc(r.requestedAt) + '</td>' +
       '<td>' + esc(r.approvedAt) + '</td>' +
       '<td style="white-space:nowrap">' + action + '</td></tr>';
   }).join('');
   return issueBtn + '<div class="tbl-wrap"><table class="lt">' +
-    '<tr><th>LINE表示名</th><th>紐付け氏名</th><th>権限</th><th>招待コード</th><th>状態</th><th>申請日時</th><th>承認日時</th><th>操作</th></tr>' +
+    '<tr><th>LINE表示名</th><th>紐付け氏名</th><th>権限</th><th>招待コード</th><th>状態</th><th>公式LINE</th><th>申請日時</th><th>承認日時</th><th>操作</th></tr>' +
     rows + '</table>' +
     '<p style="font-size:11px;color:#8895a2;margin-top:8px">権限: L0=管理者相当 / L1=管理（協力会社予定の会社切替可） / L2=社員 / L2b=専属（添付「名簿」閲覧不可） / L3=協力会社（協力会社予定[自社分のみ]だけ表示・所属会社が必須）<br>' +
-    '招待コード運用: シートに氏名・権限・所属・状態=未使用の行を用意→「コード一括発行」→コードを本人にだけ渡す。本人がコード入力すると即時承認済みになります。</p></div>';
+    '招待コード運用: シートに氏名・権限・所属・状態=未使用の行を用意→「コード一括発行」→コードを本人にだけ渡す。本人がコード入力すると即時承認済みになります。<br>' +
+    '公式LINE: 友だち追加・ブロックした時点で自動で記録（それ以前からの友だちは、公式LINEに何か送ると記録されます）。灰色の行＝公式LINEの友だちだがポータル未登録。</p></div>';
 }
 
 function lineIssueCodes() {
