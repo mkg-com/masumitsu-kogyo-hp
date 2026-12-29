@@ -411,6 +411,13 @@ var GAS_EXEC = 'https://script.google.com/macros/s/AKfycbzFwwNdEKECKH1cKyDy6-JBC
 var QS_ = new URLSearchParams(location.search);
 var TOKEN = QS_.get('k') || '';          // 社員トークン（?k=）
 var LIFF_ID = '2011981643-GBX2hvdc';     // このページ自体がLIFFエンドポイント
+// 最初に開く画面（?v=kogu 等・公式LINEのリッチメニューから。LIFF経由は liff.state に入って届く）（バッチ36）
+var START_V = (function() {
+  var v = QS_.get('v') || '';
+  var st = QS_.get('liff.state');
+  if (!v && st) { try { v = new URLSearchParams(st.replace(/^[^?]*\?/, '')).get('v') || ''; } catch (e) { /* 不正な値は無視 */ } }
+  return v;
+})();
 var VIEWER_URL = '';                     // スケジュール閲覧用スプシ（api_bootstrap応答のviewerUrlで解決）
 var LT_TOKEN = QS_.get('lt') || '';      // 中継ページ(?lt)互換（あればliff.initをスキップ）
 var LINE_IDT = '';              // liff.getIDToken() の生JWT（申請APIに渡す用）
@@ -620,6 +627,9 @@ function setupNav() {
       document.getElementById('newBtn').style.display = '';
     }
   }
+  // リッチメニューから指定された画面があれば最初に開く（権限で出ていないタブは無視・1回だけ）
+  if (START_V && nav.querySelector('a[data-v="' + START_V.replace(/[^a-z]/g, '') + '"]')) V = START_V;
+  START_V = '';
   // ナビクリックイベント（選択したらドロワーを閉じる）
   nav.querySelectorAll('a').forEach(function(a) {
     a.onclick = function() { V = a.dataset.v; toggleNav(false); render(); };
