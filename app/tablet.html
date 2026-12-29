@@ -56,6 +56,19 @@ input { user-select:text; -webkit-user-select:text; }
 .act { border:none; border-radius:10px; padding:16px 6px; font-size:19px; font-weight:bold; color:#fff; }
 .act.take { background:#e8a33d; }
 .act.back { background:#2e7d32; }
+/* まとめて持出・返却（バッチ33） */
+.card.sel { outline:4px solid #1565c0; outline-offset:-2px; }
+.card .pick { display:flex; align-items:center; gap:10px; background:none; border:none; text-align:left; padding:0; }
+.card .box { flex:none; width:34px; height:34px; border:3px solid #8895a2; border-radius:8px; background:#fff; font-size:24px; line-height:28px; text-align:center; color:#fff; font-weight:bold; }
+.card.sel .box { background:#1565c0; border-color:#1565c0; }
+.bulkbar { position:fixed; left:0; right:0; bottom:0; background:#fff; border-top:3px solid #1565c0; padding:12px 20px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; z-index:15; box-shadow:0 -2px 10px rgba(0,0,0,.2); }
+.bulkbar .bn { flex:1; min-width:220px; font-size:20px; font-weight:bold; color:#0f2b52; }
+.bulkbar .bn small { display:block; font-size:14px; font-weight:normal; color:#667; }
+.bulkbar .big { padding:16px 22px; }
+.bulkbar .big.take { background:#e8a33d; }
+.bulkbar .big.clr { background:#888; }
+body.hasbar .banner { bottom:86px; }
+.sec .all { margin-left:12px; border:none; border-radius:10px; padding:10px 18px; font-size:17px; font-weight:bold; color:#fff; background:#2e7d32; vertical-align:middle; }
 /* 材料持出 */
 #zq { width:100%; font-size:20px; padding:12px; border:2px solid #c5d0db; border-radius:10px; margin-bottom:10px; }
 .zlist { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:10px; margin-top:12px; }
@@ -84,6 +97,7 @@ input { user-select:text; -webkit-user-select:text; }
 <body>
 <div class="top" id="top"></div>
 <div class="wrap" id="view"><div class="empty">読み込み中...</div></div>
+<div class="bulkbar" id="bulkbar" style="display:none"></div>
 <div class="banner" id="banner"><div class="msg" id="bannerMsg"></div><button id="bannerUndo" style="display:none">↩ 取消</button></div>
 
 <script>
@@ -97,6 +111,7 @@ var OTHER = false;          // 「その他」で名前を入力したか
 var ASK_OTHER = false;      // 名前選択画面で「その他」の入力欄を開いているか
 var GENBA = '';             // 持出先の現場（人を選ぶごとに空にする）
 var busyTool = {};          // 送信中の工具（二重タップ防止）
+var SEL = {};               // まとめて持出・返却で選んだ工具（バッチ33）
 var ZM = null;              // 材料名鑑 [code, cat, child, name, model, maker, unit, url, score]（null=未取得・'loading'・'none'）
 var ZM_AT = 0;              // 材料名鑑を取った時刻（30分で取り直す）
 var ZCAT = '★';            // 材料の絞り込み（★=よく使う）
@@ -196,6 +211,7 @@ function render() {
   $('top').innerHTML = '<div><h1>' + title + '</h1><div class="sub">' + sub + '</div></div>' +
     (PERSON ? '<div class="who">👤 ' + esc(whoLabel()) + '</div>' : '') +
     (MODE ? '<button class="home"' + (PERSON ? '' : ' style="margin-left:auto"') + ' onclick="' + btn[0] + '">' + btn[1] + '</button>' : '');
+  if (MODE !== 'kogu' || !PERSON) renderBulkBar();
   if (!MODE) return renderHome();
   if (MODE === 'next') return renderNext();
   if (!PERSON) return renderNames();
@@ -221,7 +237,7 @@ function setMode(m) {
 
 /** 操作が終わったら同じ人のまま次の操作を選ぶ画面へ（バッチ31.1・2026-12-26 CEO指示）。現場は引き継ぐ */
 function finish() {
-  MODE = 'next'; CART = []; ZQ = ''; ZCAT = '★';
+  MODE = 'next'; CART = []; ZQ = ''; ZCAT = '★'; SEL = {};
   touch();
   render();
   window.scrollTo(0, 0);
@@ -247,7 +263,7 @@ function switchMode(m) {
 
 function goHome() {
   MODE = ''; PERSON = ''; OTHER = false; ASK_OTHER = false; GENBA = '';
-  CART = []; ZQ = ''; ZCAT = '★';
+  CART = []; ZQ = ''; ZCAT = '★'; SEL = {};
   clearTimeout(idleTm);
   render();
   window.scrollTo(0, 0);
@@ -298,7 +314,7 @@ function okOther() {
 }
 
 function pickPerson(n, other) {
-  PERSON = n; OTHER = !!other; ASK_OTHER = false; GENBA = ''; CART = []; ZQ = ''; ZCAT = '★';
+  PERSON = n; OTHER = !!other; ASK_OTHER = false; GENBA = ''; CART = []; ZQ = ''; ZCAT = '★'; SEL = {};
   touch();
   render();
   window.scrollTo(0, 0);
@@ -347,19 +363,23 @@ function renderKogu() {
   var others = D.tools.filter(function(t) { return t.who !== me || t.state !== '持出中'; });
   var html = '';
   if (mine.length) {
-    html += '<div class="sec">↩ あなたが持出中（返すときはタップ）</div><div class="grid">' + mine.map(card).join('') + '</div>';
+    html += '<div class="sec">↩ あなたが持出中（返すときはタップ）' +
+      (mine.length >= 2 ? '<button class="all" onclick="bulkMine()">全部返す（' + mine.length + '点）</button>' : '') +
+      '</div><div class="grid">' + mine.map(card).join('') + '</div>';
   }
   html += genbaHtml('持出先の現場（持ち出す前に選ぶ）');
-  html += '<div class="sec">🛠 管理工具（オレンジ＝持ち出す／緑＝返す）</div><div class="grid">' + others.map(card).join('') + '</div>' +
+  html += '<div class="sec">🛠 管理工具（オレンジ＝持ち出す／緑＝返す・□にチェックでまとめて）</div><div class="grid">' + others.map(card).join('') + '</div>' +
     '<div class="summary">いま持出中: ' + outs.length + '点 ／ 事務所: ' + (D.tools.length - outs.length) + '点</div>';
   $('view').innerHTML = html;
+  renderBulkBar();
 }
 
 function card(t) {
   var out = t.state === '持出中';
   var meta = out ? '持出中: ' + esc(t.who) + (t.genba ? '［' + esc(t.genba) + '］' : '') : '事務所にあります';
-  return '<div class="card' + (out ? ' out' : '') + (busyTool[t.name] ? ' busy' : '') + '">' +
-    '<div class="nm">' + esc(t.name) + '</div><div class="meta">' + meta + '</div>' +
+  return '<div class="card' + (out ? ' out' : '') + (busyTool[t.name] ? ' busy' : '') + (SEL[t.name] ? ' sel' : '') + '">' +
+    '<button class="pick" onclick="toggleSel(' + jsArg(t.name) + ')"><span class="box">' + (SEL[t.name] ? '✓' : '') + '</span>' +
+    '<span class="nm">' + esc(t.name) + '</span></button><div class="meta">' + meta + '</div>' +
     '<button class="act ' + (out ? 'back' : 'take') + '" onclick="tap(' + jsArg(t.name) + ')">' + (out ? '返す' : '持ち出す') + '</button></div>';
 }
 
@@ -387,6 +407,82 @@ function undo(person, other, name) {
   gasCall('api_koguKioskUndo', [KEY, person, name, other],
     function() { showBanner('「' + name + '」の操作を取り消しました', false); load(); },
     function(e) { showBanner(e.message, true); load(); });
+}
+
+/* ---------------- まとめて持出・返却（バッチ33・2026-12-29 CEO指示） ---------------- */
+
+function toggleSel(name) {
+  if (busyTool[name]) return;
+  if (SEL[name]) delete SEL[name]; else SEL[name] = true;
+  renderKogu();
+}
+
+/** 選んだ工具（今もある工具だけ） */
+function selTools() {
+  return D.tools.filter(function(t) { return SEL[t.name]; });
+}
+
+function renderBulkBar() {
+  var bar = $('bulkbar');
+  var sel = (MODE === 'kogu' && PERSON && D) ? selTools() : [];
+  if (!sel.length) { bar.style.display = 'none'; document.body.classList.remove('hasbar'); return; }
+  var outN = sel.filter(function(t) { return t.state === '持出中'; }).length;
+  bar.innerHTML = '<div class="bn">' + sel.length + '点 選択中<small>事務所 ' + (sel.length - outN) + '点・持出中 ' + outN + '点</small></div>' +
+    '<button class="big take" onclick="bulkGo(\'持出中\')"' + (sel.length - outN ? '' : ' disabled') + '>まとめて持ち出す</button>' +
+    '<button class="big green" onclick="bulkGo(\'事務所\')"' + (outN ? '' : ' disabled') + '>まとめて返す</button>' +
+    '<button class="big clr" onclick="SEL={};renderKogu()">選択を外す</button>';
+  bar.style.display = 'flex';
+  document.body.classList.add('hasbar');
+}
+
+/** 自分が持出中の工具を全部返す */
+function bulkMine() {
+  var me = whoLabel();
+  bulkSend(D.tools.filter(function(t) { return t.state === '持出中' && t.who === me; }).map(function(t) { return t.name; }), '事務所');
+}
+
+/** 選んだ工具をまとめて持出／返却（すでにその状態の工具は送らない） */
+function bulkGo(state) {
+  bulkSend(selTools().filter(function(t) { return t.state !== state; }).map(function(t) { return t.name; }), state);
+}
+
+function bulkSend(names, state) {
+  if (!PERSON || !names.length) return;
+  if (names.some(function(n) { return busyTool[n]; })) return;
+  var g = state === '持出中' ? GENBA : '';
+  if (state === '持出中' && !g) { needGenba(); return; }
+  var person = PERSON, other = OTHER, label = whoLabel();
+  names.forEach(function(n) { busyTool[n] = true; });
+  renderKogu();
+  gasCall('api_koguKioskSetBulk', [KEY, person, names, state, g, other],
+    function(r) {
+      names.forEach(function(n) { delete busyTool[n]; });
+      SEL = {};
+      if (g) rememberGenba(g);
+      var changed = (r && r.changed) || [];
+      showBanner(label + ' さんが ' + changed.length + '点を' + (state === '持出中' ? '持ち出しました［' + g + '］' : '返しました') + ' ✓' +
+        (r && r.skipped && r.skipped.length ? '（' + r.skipped.length + '点はそのまま）' : ''),
+        false, changed.length ? function() { undoMany(person, other, changed.slice()); } : null);
+      load();
+    },
+    function(e) {
+      names.forEach(function(n) { delete busyTool[n]; });
+      showBanner('記録できませんでした: ' + e.message, true); load();
+    });
+}
+
+/** まとめた操作を1点ずつ取り消す（失敗した工具は名前を出す） */
+function undoMany(person, other, names) {
+  var ng = [], i = 0;
+  (function next() {
+    if (i >= names.length) {
+      showBanner(ng.length ? '取り消せなかった工具: ' + ng.join('、') : names.length + '点の操作を取り消しました', !!ng.length);
+      load();
+      return;
+    }
+    var n = names[i++];
+    gasCall('api_koguKioskUndo', [KEY, person, n, other], next, function() { ng.push(n); next(); });
+  })();
 }
 
 /* ---------------- 材料持出 ---------------- */
