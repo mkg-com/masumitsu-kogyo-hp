@@ -422,7 +422,8 @@ var VIEWER_URL = '';                     // スケジュール閲覧用スプシ
 var LT_TOKEN = QS_.get('lt') || '';      // 中継ページ(?lt)互換（あればliff.initをスキップ）
 var LINE_IDT = '';              // liff.getIDToken() の生JWT（申請APIに渡す用）
 var B = null;     // bootstrap data
-var V = 'sched';  // current view（初期表示はスケジュール・2026-10-12 CEO指示）
+var V = 'haisha'; // current view（2026-12-30 CEO指示でスケジュールを非表示にし、初期表示は配車表。旧: 'sched'）
+var SHOW_SCHED = false; // スケジュールタブ（データ・処理は残す。戻すときは true にし、上の V も 'sched' に）
 var boardSubView = (function() {
   try { return localStorage.getItem('boardSubView') || 'timeline'; } catch(e) { return 'timeline'; }
 })();  // 'timeline' | 'board'
@@ -608,7 +609,7 @@ function setupNav() {
     //   バッチ5で「経費報告」→「経費申請」に改名・2026-10-13 CEO指示）:
     // スケジュール｜配車表｜検索｜給与明細｜材料報告｜経費申請｜進行ボード｜完了｜外注予定(L0/L1)｜(管理者: 経費承認｜操作ログ｜ゴミ箱｜LINE承認)
     // 表示はbootstrapの権限フラグ・取得は各APIがサーバ側で毎回再チェック
-    addTab('sched', 'スケジュール', 'calendar-days');
+    if (SHOW_SCHED) addTab('sched', 'スケジュール', 'calendar-days');
     addTab('haisha', '配車表', 'truck');
     if (B.kyuyoAccess && B.kyuyoAccess !== 'none') addTab('kyuyo', '給与明細', 'receipt-japanese-yen');
     if (B.zairyoAllowed) addTab('zairyo', '材料報告', 'package');
